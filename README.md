@@ -1,6 +1,6 @@
 # DeskShell
 
-A Windows 11 shell of its own: the taskbar is replaced by a **notch** at the top of the screen that grows into a Home panel, with an app drawer for a Start menu, instant file search across every drive, a file explorer, a Task Manager, Alt+Tab, snap zones and a game mode that gets out of the way. Everything is in one dark, rounded style, and none of it needs administrator rights.
+A Windows 11 shell of its own: the taskbar is replaced by a **notch** at the top of the screen that grows into a Home panel, with an app drawer for a Start menu, instant file search across every drive, a file explorer, a Task Manager, a terminal, Alt+Tab, snap zones and a game mode that gets out of the way. Everything is in one dark, rounded style, and none of it needs administrator rights.
 
 ![The notch's Home panel](docs/screenshots/notch-home.png)
 
@@ -8,9 +8,9 @@ A Windows 11 shell of its own: the taskbar is replaced by a **notch** at the top
 |---|---|
 | ![Search files](docs/screenshots/search-files.png) | ![File explorer](docs/screenshots/file-explorer.png) |
 
-| App drawer (tap the Windows key) |
-|---|
-| ![App drawer](docs/screenshots/app-drawer.png) |
+| App drawer (tap the Windows key) | The terminal: PowerShell, Command Prompt and WSL in tabs |
+|---|---|
+| ![App drawer](docs/screenshots/app-drawer.png) | ![Terminal](docs/screenshots/terminal.png) |
 
 ## Install it
 
@@ -144,6 +144,7 @@ For bug hunting, create an empty file named `debug` in `%LOCALAPPDATA%\DeskShell
 
 - Windows' notifications can't be dismissed from DeskShell (Windows doesn't allow it): the Notifications tab's *Clear* and *Hide* only take them off its own list, and the shell tile's button opens Windows' notification centre.
 - Clipboard history keeps text only, not images.
+- The terminal draws emoji in one colour (WPF has no colour fonts) and has no split panes. Keys go to the shell as plain VT, as in most terminals, so a few chords Windows Terminal passes through (Ctrl+Space, Shift+Enter, Ctrl+Enter) reach PSReadLine as their plain keys.
 - Search files only sees folders your Windows account can open on the system drive (other users' profiles and a few system folders are skipped), and indexes fixed NTFS drives only (not USB sticks, network drives or FAT/exFAT).
 
 ## Built with

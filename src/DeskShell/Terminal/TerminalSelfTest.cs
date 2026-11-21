@@ -46,6 +46,45 @@ static class TerminalSelfTest
         app.Run();
     }
 
+    /// <summary>The README's screenshot: PowerShell without your profile, in C:\Windows, so nothing personal shows.</summary>
+    public static void Screenshot(string file)
+    {
+        var app = new TerminalApp();
+        app.Startup += async (_, _) =>
+        {
+            try
+            {
+                ThemeManager.Source = () => Settings.ReadOnly()?.Theme ?? new ThemeSettings();
+                ThemeManager.Start();
+                ThemeManager.Use(app.Resources);
+                var window = new TerminalWindow { ShowActivated = false, WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = 100, Width = 1000, Height = 600 };
+                var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+                window.NewTab(Profile.Find("cmd"), windows);
+                var pwsh = Profile.Find("pwsh");
+                window.NewTab(pwsh with { Arguments = "-NoLogo -NoProfile" }, windows);
+                window.Show();
+                var session = window.ActiveView!.Session!;
+                await WaitFor(session, () => Screen(session).Contains("PS "), 15000);
+                session.Send("Get-ChildItem *.exe | Select-Object -First 6 Name, Length, LastWriteTime\r");
+                await Task.Delay(1500);
+                session.Send("-join (0..71 | ForEach-Object { \"`e[48;2;$([int](255*$_/71));90;$(255-[int](255*$_/71))m \" }) + \"`e[0m\"\r");
+                await Task.Delay(800);
+                session.Send("Write-Host ' ok ' -BackgroundColor DarkGreen -NoNewline; Write-Host ' colours, prompts and PSReadLine, as in Windows Terminal' -ForegroundColor Cyan\r");
+                await Task.Delay(800);
+                session.Send("Get-Ch");
+                await Task.Delay(1200);
+                Save(window, Path.GetDirectoryName(Path.GetFullPath(file))!, Path.GetFileName(file));
+                window.Close();
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Terminal screenshot failed", ex);
+            }
+            app.Shutdown();
+        };
+        app.Run();
+    }
+
     static void Emulator()
     {
         var t = new VtTerminal(20, 5);

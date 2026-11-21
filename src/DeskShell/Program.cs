@@ -33,6 +33,11 @@ public static class Program
             Terminal.TerminalSelfTest.Run(args[1]);
             return;
         }
+        if (args.Length == 2 && args[0] == "--terminal-screenshot")
+        {
+            Terminal.TerminalSelfTest.Screenshot(args[1]);
+            return;
+        }
 #endif
         if (args.Length > 0 && args[0] == "--terminal")
         {
