@@ -1,0 +1,169 @@
+<Window x:Class="DeskShell.Terminal.TerminalWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Terminal" Width="960" Height="600" MinWidth="420" MinHeight="240"
+        Background="{DynamicResource BgBrush}" Foreground="{DynamicResource TextBrush}" FontFamily="{StaticResource UiFont}" FontSize="13"
+        UseLayoutRounding="True" PreviewKeyDown="Window_PreviewKeyDown">
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="40" ResizeBorderThickness="6" GlassFrameThickness="0,0,0,1" CornerRadius="0" UseAeroCaptionButtons="False" />
+    </WindowChrome.WindowChrome>
+
+    <Window.Resources>
+        <Style x:Key="Caption" TargetType="Button" BasedOn="{StaticResource GhostButton}">
+            <Setter Property="Width" Value="46" />
+            <Setter Property="Height" Value="40" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="WindowChrome.IsHitTestVisibleInChrome" Value="True" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bg" Background="Transparent">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bg" Property="Background" Value="{DynamicResource TileHoverBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="CloseCaption" TargetType="Button" BasedOn="{StaticResource Caption}">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bg" Background="Transparent">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bg" Property="Background" Value="#C42B1C" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="Small" TargetType="ButtonBase" BasedOn="{StaticResource GhostButton}">
+            <Setter Property="Width" Value="28" />
+            <Setter Property="Height" Value="28" />
+            <Setter Property="Focusable" Value="False" />
+        </Style>
+    </Window.Resources>
+
+    <Grid x:Name="Root">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="40" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Tabs; the empty strip drags the window -->
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel x:Name="TabBar" Orientation="Horizontal" Margin="8,4,0,0" VerticalAlignment="Center">
+                <Border x:Name="AdminBadge" Visibility="Collapsed" Height="24" CornerRadius="12" Padding="8,0" Margin="0,0,8,0"
+                        Background="{DynamicResource RaisedBrush}" ToolTip="This terminal runs as administrator">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Style="{StaticResource Icon}" Text="&#xEA18;" FontSize="12" Foreground="{DynamicResource AccentBrush}" Margin="0,0,6,0" />
+                        <TextBlock Text="Administrator" FontSize="12" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Border>
+                <ItemsControl x:Name="TabStrip" WindowChrome.IsHitTestVisibleInChrome="True">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <StackPanel Orientation="Horizontal" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border x:Name="TabBg" Height="32" MinWidth="110" MaxWidth="{Binding MaxWidth}" CornerRadius="16" Padding="14,0,4,0" Margin="0,0,4,0"
+                                    Background="Transparent" Cursor="Hand" ToolTip="{Binding Tip}"
+                                    MouseLeftButtonDown="Tab_MouseLeftButtonDown" MouseUp="Tab_MouseUp">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="TabGlyph" Style="{StaticResource Icon}" Text="{Binding Glyph}" FontSize="13" Margin="0,0,8,0" Foreground="{DynamicResource TextDimBrush}" />
+                                    <TextBlock Grid.Column="1" Text="{Binding Title}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" FontSize="12.5" />
+                                    <Button Grid.Column="2" Style="{StaticResource GhostButton}" Width="24" Height="24" Margin="6,0,0,0" Click="CloseTab_Click"
+                                            Focusable="False" ToolTip="Close tab (Ctrl+W)">
+                                        <TextBlock Style="{StaticResource Icon}" Text="&#xE711;" FontSize="10" />
+                                    </Button>
+                                </Grid>
+                            </Border>
+                            <DataTemplate.Triggers>
+                                <DataTrigger Binding="{Binding IsActive}" Value="True">
+                                    <Setter TargetName="TabBg" Property="Background" Value="{DynamicResource RaisedBrush}" />
+                                    <Setter TargetName="TabGlyph" Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding Exited}" Value="True">
+                                    <Setter TargetName="TabGlyph" Property="Opacity" Value="0.4" />
+                                </DataTrigger>
+                            </DataTemplate.Triggers>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <Button Style="{StaticResource GhostButton}" Width="32" Height="32" Margin="4,0,0,0" Click="NewTab_Click" ToolTip="New tab (Ctrl+T)"
+                        Focusable="False" WindowChrome.IsHitTestVisibleInChrome="True">
+                    <TextBlock Style="{StaticResource Icon}" Text="&#xE710;" FontSize="12" />
+                </Button>
+                <Button x:Name="ProfilesButton" Style="{StaticResource GhostButton}" Width="28" Height="32" Click="Profiles_Click" ToolTip="Open a shell…"
+                        Focusable="False" WindowChrome.IsHitTestVisibleInChrome="True">
+                    <TextBlock Style="{StaticResource Icon}" Text="&#xE70D;" FontSize="10" />
+                    <Button.ContextMenu>
+                        <ContextMenu />
+                    </Button.ContextMenu>
+                </Button>
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
+                <Button Style="{StaticResource Caption}" Click="Minimize_Click">
+                    <TextBlock Style="{StaticResource Icon}" Text="&#xE921;" FontSize="10" />
+                </Button>
+                <Button Style="{StaticResource Caption}" Click="Maximize_Click">
+                    <TextBlock x:Name="MaximizeGlyph" Style="{StaticResource Icon}" Text="&#xE922;" FontSize="10" />
+                </Button>
+                <Button Style="{StaticResource CloseCaption}" Click="Close_Click">
+                    <TextBlock Style="{StaticResource Icon}" Text="&#xE8BB;" FontSize="10" />
+                </Button>
+            </StackPanel>
+        </Grid>
+
+        <!-- The terminals (one per tab, the active one shown), the scrollbar and the find box -->
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Grid x:Name="Views" />
+            <ScrollBar x:Name="Scroller" Grid.Column="1" Orientation="Vertical" Margin="0,4,2,4" SmallChange="1" Focusable="False"
+                       Scroll="Scroller_Scroll" />
+
+            <Border x:Name="FindBox" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,8,22,0"
+                    Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource EdgeBrush}" BorderThickness="1" CornerRadius="18" Padding="6,4">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="16" ShadowDepth="3" Direction="270" Opacity="0.45" Color="Black" />
+                </Border.Effect>
+                <StackPanel Orientation="Horizontal">
+                    <TextBox x:Name="FindText" Style="{StaticResource Field}" Width="220" Height="28" Tag="Find"
+                             TextChanged="FindText_TextChanged" PreviewKeyDown="FindText_PreviewKeyDown" />
+                    <TextBlock x:Name="FindCount" Foreground="{DynamicResource TextDimBrush}" FontSize="12" VerticalAlignment="Center" Margin="10,0,6,0" MinWidth="60" />
+                    <Button Style="{StaticResource Small}" Click="FindPrevious_Click" ToolTip="Previous (Shift+Enter)">
+                        <TextBlock Style="{StaticResource Icon}" Text="&#xE70E;" FontSize="11" />
+                    </Button>
+                    <Button Style="{StaticResource Small}" Click="FindNext_Click" ToolTip="Next (Enter)">
+                        <TextBlock Style="{StaticResource Icon}" Text="&#xE70D;" FontSize="11" />
+                    </Button>
+                    <Button Style="{StaticResource Small}" Click="FindClose_Click" ToolTip="Close (Esc)">
+                        <TextBlock Style="{StaticResource Icon}" Text="&#xE711;" FontSize="10" />
+                    </Button>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</Window>

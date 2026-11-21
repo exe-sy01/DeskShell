@@ -27,6 +27,18 @@ public static class Program
             Files.FilesHost.Run(args);
             return;
         }
+#if DEBUG
+        if (args.Length == 2 && args[0] == "--terminal-selftest")
+        {
+            Terminal.TerminalSelfTest.Run(args[1]);
+            return;
+        }
+#endif
+        if (args.Length > 0 && args[0] == "--terminal")
+        {
+            Terminal.TerminalHost.Run(args);
+            return;
+        }
         if (Installer.RunCommand(args)) return;
 
         var app = new App();

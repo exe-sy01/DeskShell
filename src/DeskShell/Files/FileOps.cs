@@ -163,18 +163,6 @@ public static class FileOps
 
     public static void Properties(string path) => ShellNative.SHObjectProperties(IntPtr.Zero, 2 /* SHOP_FILEPATH */, path, null);
 
-    /// <summary>Windows Terminal (or PowerShell) in this folder.</summary>
-    public static void TerminalHere(string folder)
-    {
-        var terminal = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Microsoft\WindowsApps\wt.exe");
-        try
-        {
-            if (File.Exists(terminal)) Process.Start(new ProcessStartInfo(terminal, $"-d \"{folder.TrimEnd('\\')}\\\\\"") { UseShellExecute = true });
-            else Process.Start(new ProcessStartInfo("powershell.exe") { UseShellExecute = true, WorkingDirectory = folder });
-        }
-        catch (Exception ex)
-        {
-            Log.Error("Couldn't open a terminal", ex);
-        }
-    }
+    /// <summary>DeskShell's terminal in this folder (Windows Terminal, or PowerShell, if Settings say so).</summary>
+    public static void TerminalHere(string folder) => Terminal.TerminalHost.Open(folder);
 }

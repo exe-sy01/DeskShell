@@ -91,7 +91,7 @@ public static class Installer
         if (!Ask("Remove DeskShell? Your Windows taskbar comes back. Your settings stay in %APPDATA%\\DeskShell in case you reinstall.")) return;
         try
         {
-            if (!QuitRunningCopies())
+            if (!QuitRunningCopies(includeTerminals: true))
             {
                 Message("DeskShell is still running and didn't quit. Quit it (Ctrl+Alt+Shift+Q) and try again.", MessageBoxImage.Warning);
                 return;
@@ -143,24 +143,31 @@ public static class Installer
             Process.Start(new ProcessStartInfo(IsInstalled ? InstalledExe : Environment.ProcessPath!) { UseShellExecute = true });
     }
 
-    /// <summary>Asks a running DeskShell to quit (cleanly, so it brings the taskbar back) and waits for it.</summary>
-    static bool QuitRunningCopies()
+    /// <summary>
+    /// Asks a running DeskShell to quit (cleanly, so it brings the taskbar back) and waits for it.
+    /// Open terminals keep running (their shells would end with them) unless <paramref name="includeTerminals"/>;
+    /// the files they hold are moved aside when copying (<see cref="CopyFolder"/>).
+    /// </summary>
+    static bool QuitRunningCopies(bool includeTerminals = false)
     {
         if (EventWaitHandle.TryOpenExisting(QuitEventName, out var quit))
             using (quit) quit.Set();
         if (EventWaitHandle.TryOpenExisting(Files.FilesHost.QuitEventName, out var quitFiles))
             using (quitFiles) quitFiles.Set();
+        if (includeTerminals && EventWaitHandle.TryOpenExisting(Terminal.TerminalHost.QuitEventName, out var quitTerminals))
+            using (quitTerminals) quitTerminals.Set();
         var me = Environment.ProcessId;
+        bool Waiting(Process p) => p.Id != me && (includeTerminals || !IsTerminal(p));
         var deadline = Environment.TickCount64 + 15000;
         while (Environment.TickCount64 < deadline)
         {
-            var others = Process.GetProcessesByName("DeskShell").Where(p => p.Id != me).ToList();
+            var others = Process.GetProcessesByName("DeskShell").Where(Waiting).ToList();
             if (others.Count == 0) return true;
             foreach (var p in others) p.Dispose();
             Thread.Sleep(200);
         }
         // One that's stuck while quitting is ended; its watchdog brings Windows' taskbar back.
-        foreach (var p in Process.GetProcessesByName("DeskShell").Where(p => p.Id != me))
+        foreach (var p in Process.GetProcessesByName("DeskShell").Where(Waiting))
         {
             try
             {
@@ -175,7 +182,26 @@ public static class Installer
             p.Dispose();
         }
         Thread.Sleep(1000);
-        return !Process.GetProcessesByName("DeskShell").Any(p => p.Id != me);
+        return !Process.GetProcessesByName("DeskShell").Any(Waiting);
+    }
+
+    /// <summary>A DeskShell terminal process (it marks itself with a named mutex; an elevated one's can't be opened, which says the same).</summary>
+    static bool IsTerminal(Process p)
+    {
+        try
+        {
+            if (!Mutex.TryOpenExisting(Terminal.TerminalHost.ProcessMarker(p.Id), out var marker)) return false;
+            marker.Dispose();
+            return true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     /// <summary>Called by the running app: quits when an installer or updater asks it to.</summary>
@@ -188,10 +214,28 @@ public static class Installer
     static void CopyFolder(string from, string to)
     {
         Directory.CreateDirectory(to);
+        // copies moved aside by an earlier update, once nothing runs them any more
+        foreach (var old in Directory.GetFiles(to, "*.old-*", SearchOption.AllDirectories))
+        {
+            try { File.Delete(old); } catch { /* still in use */ }
+        }
         foreach (var dir in Directory.GetDirectories(from, "*", SearchOption.AllDirectories))
             Directory.CreateDirectory(Path.Combine(to, Path.GetRelativePath(from, dir)));
         foreach (var file in Directory.GetFiles(from, "*", SearchOption.AllDirectories))
-            File.Copy(file, Path.Combine(to, Path.GetRelativePath(from, file)), overwrite: true);
+        {
+            var target = Path.Combine(to, Path.GetRelativePath(from, file));
+            try
+            {
+                File.Copy(file, target, overwrite: true);
+            }
+            catch (IOException) when (File.Exists(target))
+            {
+                // Held by a running terminal: a file in use can still be renamed, so it moves aside
+                // (the terminal carries on with it) and the new one takes its place.
+                File.Move(target, $"{target}.old-{DateTime.Now.Ticks}");
+                File.Copy(file, target);
+            }
+        }
     }
 
     static void CreateShortcut()

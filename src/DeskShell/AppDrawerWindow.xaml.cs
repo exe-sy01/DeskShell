@@ -497,6 +497,19 @@ public partial class AppDrawerWindow : Window
         App.Instance.OpenFolder(null);
     }
 
+    void Terminal_Click(object sender, RoutedEventArgs e)
+    {
+        CloseDrawer();
+        App.Instance.OpenTerminal();
+    }
+
+    void Terminal_MouseRightButtonUp(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        CloseDrawer();
+        App.Instance.OpenTerminal(admin: true);
+    }
+
     /// <summary>Search files, with whatever was typed here.</summary>
     void SearchFiles_Click(object sender, RoutedEventArgs e)
     {

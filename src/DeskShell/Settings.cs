@@ -178,6 +178,8 @@ public sealed class Settings
     public bool UseDeskShellTaskManager { get; set; } = true;
     /// <summary>Win+E and DeskShell's folder links open DeskShell's file explorer instead of Windows'.</summary>
     public bool UseDeskShellFiles { get; set; } = true;
+    /// <summary>Tools, the app drawer and "Open in Terminal" open DeskShell's terminal instead of Windows Terminal.</summary>
+    public bool UseDeskShellTerminal { get; set; } = true;
     /// <summary>Windows opens every folder (from the desktop, other apps…) in DeskShell's file explorer.</summary>
     public bool OpenAllFoldersInDeskShell { get; set; }
     /// <summary>Connect to Sage (PCAssistant) when it's installed: its notch tab, voice pop-ups and approvals. Off: DeskShell ignores it.</summary>

@@ -27,17 +27,26 @@ public static class ToolsMenu
             menu.Items.Add(item);
         }
 
-        var terminal = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Microsoft\WindowsApps\wt.exe");
-        if (File.Exists(terminal))
+        // Terminals open in DeskShell's terminal, or (if Settings say so) Windows Terminal and the
+        // shells' own windows; that's decided when clicked, so changing the setting needs no restart.
+        void Shell(string header, string? profile, bool admin = false)
         {
-            Add("Terminal", terminal);
-            Add("Terminal (admin)", terminal, admin: true);
+            var item = new MenuItem { Header = header };
+            item.Click += (_, _) =>
+            {
+                beforeRun?.Invoke();
+                Terminal.TerminalHost.Open(null, profile, admin, newWindow: admin, useOwn: App.Settings.UseDeskShellTerminal);
+            };
+            menu.Items.Add(item);
         }
-        Add("Command Prompt", System32("cmd.exe"));
-        Add("Command Prompt (admin)", System32("cmd.exe"), admin: true);
-        var powerShell = NewestPowerShell();
-        Add("PowerShell", powerShell);
-        Add("PowerShell (admin)", powerShell, admin: true);
+
+        Shell("Terminal", null);
+        Shell("Terminal (admin)", null, admin: true);
+        var powerShell = NewestPowerShell().EndsWith("pwsh.exe", StringComparison.OrdinalIgnoreCase) ? "pwsh" : "powershell";
+        Shell("PowerShell", powerShell);
+        Shell("PowerShell (admin)", powerShell, admin: true);
+        Shell("Command Prompt", "cmd");
+        Shell("Command Prompt (admin)", "cmd", admin: true);
 
         menu.Items.Add(new Separator());
         Add("Windows Settings", "ms-settings:");
@@ -70,7 +79,7 @@ public static class ToolsMenu
     public static void WindowsSettings(string page = "") => Run("ms-settings:" + page);
 
     /// <summary>PowerShell 7 if it's installed, otherwise the one built into Windows.</summary>
-    static string NewestPowerShell()
+    public static string NewestPowerShell()
     {
         var places = new[]
         {

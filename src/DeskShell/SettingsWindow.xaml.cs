@@ -35,6 +35,7 @@ public partial class SettingsWindow : Window
         WinKeyOpensDrawer.IsChecked = _draft.WinKeyOpensDrawer;
         UseDeskShellTaskManager.IsChecked = _draft.UseDeskShellTaskManager;
         UseDeskShellFiles.IsChecked = _draft.UseDeskShellFiles;
+        UseDeskShellTerminal.IsChecked = _draft.UseDeskShellTerminal;
         OpenAllFoldersInDeskShell.IsChecked = _draft.OpenAllFoldersInDeskShell;
         FileSearch.IsChecked = _draft.FileSearch;
         SageOn.IsChecked = _draft.Sage;
@@ -381,6 +382,7 @@ public partial class SettingsWindow : Window
         _draft.WinKeyOpensDrawer = WinKeyOpensDrawer.IsChecked == true;
         _draft.UseDeskShellTaskManager = UseDeskShellTaskManager.IsChecked == true;
         _draft.UseDeskShellFiles = UseDeskShellFiles.IsChecked == true;
+        _draft.UseDeskShellTerminal = UseDeskShellTerminal.IsChecked == true;
         _draft.OpenAllFoldersInDeskShell = OpenAllFoldersInDeskShell.IsChecked == true;
         _draft.FileSearch = FileSearch.IsChecked == true;
         _draft.Sage = SageOn.IsChecked == true;

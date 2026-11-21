@@ -579,6 +579,14 @@ public partial class App : Application
         ToolsMenu.Run(explorer, args: select != null ? $"/select,\"{select}\"" : path != null ? $"\"{path}\"" : null);
     }
 
+    /// <summary>DeskShell's terminal (Windows Terminal if the settings say so), in <paramref name="folder"/>, as administrator if asked.</summary>
+    public void OpenTerminal(string? folder = null, string? profile = null, bool admin = false)
+    {
+        HideShell();
+        _drawer?.CloseDrawer();
+        Terminal.TerminalHost.Open(folder, profile, admin, newWindow: admin, useOwn: Settings.UseDeskShellTerminal);
+    }
+
     /// <summary>Search files (every file and folder, as you type). <paramref name="text"/> starts it with a search; without, the hotkey toggles it.</summary>
     public void OpenFileSearch(string? text = null)
     {

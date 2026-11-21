@@ -85,6 +85,9 @@
                     <Button x:Name="SearchFilesButton" Style="{StaticResource PillButton}" Tag="&#xE721;" Padding="10,0,2,0" Margin="0,0,6,0" Click="SearchFiles_Click"
                             AutomationProperties.Name="Search files"
                             ToolTip="Search files: every file and folder on your drives, as you type (Alt+F; Alt+Enter here searches for what you typed)" />
+                    <Button Style="{StaticResource PillButton}" Tag="&#xE756;" Padding="10,0,2,0" Margin="0,0,6,0" Click="Terminal_Click"
+                            AutomationProperties.Name="Terminal"
+                            ToolTip="Terminal: PowerShell, Command Prompt and WSL in tabs (right-click: as administrator)" MouseRightButtonUp="Terminal_MouseRightButtonUp" />
                     <Button Style="{StaticResource PillButton}" Tag="&#xE896;" Content="Downloads" Margin="0,0,6,0" Click="Downloads_Click" />
                     <Button Style="{StaticResource PillButton}" Tag="&#xE8A5;" Content="Documents" Margin="0,0,6,0" Click="Documents_Click" />
                     <Button Style="{StaticResource PillButton}" Tag="&#xE713;" Content="Settings" Margin="0,0,6,0" Click="WindowsSettings_Click" />
