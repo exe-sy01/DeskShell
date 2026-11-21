@@ -369,6 +369,7 @@ public sealed class VtTerminal
         {
             case "0":
             case "2":
+                if (arg == Title) break;
                 Title = arg;
                 TitleChanged?.Invoke();
                 break;

@@ -74,6 +74,8 @@ public sealed class TerminalView : FrameworkElement
     int _frameRequested, _pendingOutput;
     bool _blinkOn = true;
     bool _subscribed;
+    TimeSpan _lastFrameTime;
+    long _lastDraw;
 
     // selection, in absolute line numbers (line index + lines dropped so far)
     (long Line, int Col)? _selAnchor, _selEnd;
@@ -282,6 +284,14 @@ public sealed class TerminalView : FrameworkElement
 
     void OnRendering(object? sender, EventArgs e)
     {
+        // At most one draw per screen refresh (~60 a second), however fast output arrives: WPF
+        // raises Rendering more than once a frame, and every chunk of output asks for a frame.
+        var time = (e as RenderingEventArgs)?.RenderingTime ?? TimeSpan.Zero;
+        if (time == _lastFrameTime) return;
+        _lastFrameTime = time;
+        var now = Environment.TickCount64;
+        if (now - _lastDraw < 15) return;
+        _lastDraw = now;
         Unsubscribe();
         Interlocked.Exchange(ref _frameRequested, 0);
         if (!IsVisible) return;
@@ -298,12 +308,25 @@ public sealed class TerminalView : FrameworkElement
         RequestFrame();
     }
 
+#if DEBUG || SELFTEST
+    internal static double MaxDrawMs, MaxLockWaitMs;
+    internal static int Draws;
+#endif
+
     void Draw()
     {
         if (_session == null) return;
         var term = _session.Term;
+#if DEBUG || SELFTEST
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+#endif
         lock (term.Gate)
         {
+#if DEBUG || SELFTEST
+            MaxLockWaitMs = Math.Max(MaxLockWaitMs, watch.Elapsed.TotalMilliseconds);
+#endif
             // keep the view on the same text while scrolled back, as output pushes lines up
             var scrolled = term.LinesScrolled;
             if (_offset > 0) _offset += (int)(scrolled - _lastScrolled);
@@ -360,6 +383,14 @@ public sealed class TerminalView : FrameworkElement
             DrawCursor(term, top);
         }
         ScrollChanged?.Invoke();
+#if DEBUG || SELFTEST
+        }
+        finally
+        {
+            MaxDrawMs = Math.Max(MaxDrawMs, watch.Elapsed.TotalMilliseconds);
+            Draws++;
+        }
+#endif
     }
 
     Brush Brush(Color c)
@@ -1036,7 +1067,7 @@ public sealed class TerminalView : FrameworkElement
         e.Handled = true;
     }
 
-#if DEBUG
+#if DEBUG || SELFTEST
     internal void SelectForTest(int row, int col, int endRow, int endCol)
     {
         var dropped = _session!.Term.AltScreen ? 0 : _session.Term.LinesDropped;

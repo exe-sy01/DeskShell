@@ -27,7 +27,7 @@ public static class Program
             Files.FilesHost.Run(args);
             return;
         }
-#if DEBUG
+#if DEBUG || SELFTEST
         if (args.Length == 2 && args[0] == "--terminal-selftest")
         {
             Terminal.TerminalSelfTest.Run(args[1]);

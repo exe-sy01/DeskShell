@@ -1,4 +1,4 @@
-#if DEBUG
+#if DEBUG || SELFTEST
 using System.IO;
 using System.Text;
 using System.Windows;
@@ -94,6 +94,19 @@ static class TerminalSelfTest
         Check(t.Title == "My title", "OSC title");
         t.Feed("\x1b(0lqk\x1b(B");
         Check(t.LineAt(t.ScrollbackCount + 1).Text(2, 5) == "┌─┐", "DEC line drawing");
+
+        // throughput: 200,000 coloured lines
+        var big = new StringBuilder();
+        for (var i = 0; i < 200_000; i++) big.Append("\x1b[32mline\x1b[0m ").Append(i).Append(" some ordinary text to fill the row out a bit\r\n");
+        t = new VtTerminal(120, 40);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        t.Feed(big.ToString());
+        watch.Stop();
+        Report.AppendLine($"info  parser: {big.Length / 1048576.0:0.0} MB in {watch.ElapsedMilliseconds} ms ({big.Length / 1048576.0 / watch.Elapsed.TotalSeconds:0} MB/s), scrollback {t.ScrollbackCount}");
+        watch.Restart();
+        t.Resize(80, 40);
+        Report.AppendLine($"info  re-flow of a full scrollback to 80 columns: {watch.ElapsedMilliseconds} ms");
+        Check(t.ScrollbackCount == t.ScrollbackLimit, "scrollback stays at its limit");
     }
 
     static async Task Ui(TerminalApp app, string outDir)
@@ -175,6 +188,38 @@ static class TerminalSelfTest
         Save(window, outDir, "4-cmd.png");
         Dump(cmd, outDir, "4-cmd.txt");
         Check(window.TabCount == 2, "two tabs");
+
+        // a flood of output: the window keeps answering
+        var idleWorst = 0L;
+        for (var i = 0; i < 20; i++)
+        {
+            var asked = Environment.TickCount64;
+            await window.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Input);
+            idleWorst = Math.Max(idleWorst, Environment.TickCount64 - asked);
+            await Task.Delay(50);
+        }
+        Report.AppendLine($"info  idle input response: worst {idleWorst} ms");
+        TerminalView.MaxDrawMs = TerminalView.MaxLockWaitMs = 0;
+        TerminalView.Draws = 0;
+        cmd.Send("cls & for /L %i in (1,1,6000) do @echo flood line %i with some text after it\r");
+        var worst = 0L;
+        var floodEnd = Environment.TickCount64 + 20000;
+        while (Environment.TickCount64 < floodEnd && !Screen(cmd).Contains("flood line 6000 "))
+        {
+            var asked = Environment.TickCount64;
+            await window.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Input);
+            var took = Environment.TickCount64 - asked;
+            if (took > 100) Report.AppendLine($"info  stall {took} ms at {asked % 100000}");
+            worst = Math.Max(worst, took);
+            var t0 = Environment.TickCount64;
+            await Task.Delay(50);
+            var t1 = Environment.TickCount64;
+            if (t1 - t0 > 150) Report.AppendLine($"info  delay took {t1 - t0} ms");
+        }
+        Check(Screen(cmd).Contains("flood line 6000 "), "6000 lines of cmd output arrive");
+        Report.AppendLine($"info  slowest input response during the flood: {worst} ms; slowest frame {TerminalView.MaxDrawMs:0} ms, longest lock wait {TerminalView.MaxLockWaitMs:0} ms, {TerminalView.Draws} frames");
+        Check(worst < 250, "the window stays responsive during the flood");
+        Report.AppendLine($"info  terminal process memory: private {System.Diagnostics.Process.GetCurrentProcess().PrivateMemorySize64 / 1048576} MB, managed {GC.GetTotalMemory(true) / 1048576} MB");
 
         // exit closes the tab
         cmd.Send("exit\r");

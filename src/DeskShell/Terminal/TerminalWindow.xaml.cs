@@ -115,7 +115,17 @@ public partial class TerminalWindow : Window
             foreach (var other in _tabs) other.View.FontSize = view.FontSize;
             TerminalPrefs.Current.FontSize = view.FontSize;
         };
-        session.Term.TitleChanged += () => Dispatcher.BeginInvoke(() => tab.Refresh());
+        // cmd retitles itself for every command it runs: one refresh per burst, after the output
+        var titlePending = 0;
+        session.Term.TitleChanged += () =>
+        {
+            if (Interlocked.Exchange(ref titlePending, 1) == 0)
+                Dispatcher.BeginInvoke(() =>
+                {
+                    Interlocked.Exchange(ref titlePending, 0);
+                    tab.Refresh();
+                }, System.Windows.Threading.DispatcherPriority.Background);
+        };
         session.Exited += () => Dispatcher.BeginInvoke(() => { if (tab.Session == session) OnExited(tab); });
     }
 
