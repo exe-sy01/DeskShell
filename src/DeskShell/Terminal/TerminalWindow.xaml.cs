@@ -164,6 +164,7 @@ public partial class TerminalWindow : Window
             Activate(_tabs[Math.Min(index, _tabs.Count - 1)]);
         }
         FitTabs();
+        (Application.Current as TerminalApp)?.TrimSoon();
     }
 
     void OnExited(TermTab tab)

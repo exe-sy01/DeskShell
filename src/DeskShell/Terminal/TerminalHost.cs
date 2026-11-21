@@ -307,7 +307,35 @@ public sealed class TerminalApp : Application
         window.NewTab(profile, folder);
         window.Show();
         Bring(window);
+        TrimSoon(TimeSpan.FromSeconds(6));
     }
+
+    DispatcherTimer? _trim;
+
+    /// <summary>
+    /// Once things settle (a window opened, a tab closed): what starting up or a closed shell left
+    /// behind goes back to Windows.
+    /// </summary>
+    public void TrimSoon(TimeSpan? delay = null)
+    {
+        _trim ??= new DispatcherTimer(DispatcherPriority.Background, Dispatcher);
+        _trim.Stop();
+        _trim.Interval = delay ?? TimeSpan.FromSeconds(3);
+        _trim.Tick -= OnTrim;
+        _trim.Tick += OnTrim;
+        _trim.Start();
+    }
+
+    void OnTrim(object? sender, EventArgs e)
+    {
+        _trim!.Stop();
+        System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+        GC.Collect(2, GCCollectionMode.Aggressive, true, true);
+        GC.WaitForPendingFinalizers();
+        SetProcessWorkingSetSize(Process.GetCurrentProcess().Handle, -1, -1);
+    }
+
+    [DllImport("kernel32.dll")] static extern bool SetProcessWorkingSetSize(IntPtr process, nint min, nint max);
 
     static void Bring(Window window)
     {
