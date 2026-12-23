@@ -6,10 +6,8 @@ using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Interop;
 using System.Windows.Markup;
 using System.Windows.Media;
-using DeskShell.WindowManagement;
 
 namespace DeskShell.Files;
 
@@ -81,12 +79,7 @@ public sealed class BatchRenameWindow : Window
     {
         ThemeManager.Use(Resources);
         Closed += (_, _) => ThemeManager.Release(Resources);
-        SourceInitialized += (_, _) =>
-        {
-            // Title bar follows the theme's light/dark, like the rest of the window.
-            var on = ThemeManager.IsDark ? 1 : 0;
-            WmNative.DwmSetWindowAttribute(new WindowInteropHelper(this).Handle, 20, ref on, sizeof(int));
-        };
+        ThemeManager.FollowFrame(this);
 
         foreach (var raw in paths)
         {

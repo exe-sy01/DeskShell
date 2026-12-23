@@ -10,6 +10,22 @@
     </WindowChrome.WindowChrome>
 
     <Window.Resources>
+        <Style x:Key="SideGlyph" TargetType="TextBlock" BasedOn="{StaticResource Icon}">
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding HighlightGlyph}" Value="True">
+                    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="DriveUsage" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding NearlyFull}" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource DangerBrush}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
         <Style x:Key="Caption" TargetType="Button" BasedOn="{StaticResource GhostButton}">
             <Setter Property="Width" Value="46" />
             <Setter Property="Height" Value="40" />
@@ -38,7 +54,8 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bg" Property="Background" Value="#C42B1C" />
+                                <Setter TargetName="Bg" Property="Background" Value="{DynamicResource DangerBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource OnDangerBrush}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -199,7 +216,7 @@
         </Style>
 
         <DataTemplate x:Key="DetailsRow" DataType="{x:Type f:FileItem}">
-            <Grid Height="30" Background="Transparent">
+            <Grid Height="{DynamicResource DetailsHeight}" Background="Transparent">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="{x:Static f:FilesWindow.ModifiedWidth}" />
@@ -225,15 +242,15 @@
         </DataTemplate>
 
         <DataTemplate x:Key="TileItem" DataType="{x:Type f:FileItem}">
-            <Grid Width="114" Height="134" Background="Transparent" ToolTip="{Binding Name}">
-                <Grid Height="84" VerticalAlignment="Top" Margin="10,10,10,0" Opacity="{Binding Faded}">
+            <Grid Width="{DynamicResource TileBodyWidth}" Height="{DynamicResource TileBodyHeight}" Background="Transparent" ToolTip="{Binding Name}">
+                <Grid Height="{DynamicResource TileImageHeight}" VerticalAlignment="Top" Margin="10,10,10,0" Opacity="{Binding Faded}">
                     <TextBlock x:Name="Placeholder" Style="{StaticResource Icon}" FontSize="40" Visibility="Collapsed" Foreground="{DynamicResource TextDimBrush}" Text="&#xE7C3;" />
                     <Image x:Name="Thumb" Source="{Binding Thumbnail}" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"
                            HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Grid>
-                <TextBlock Text="{Binding DisplayName}" VerticalAlignment="Top" Margin="6,98,6,0" TextAlignment="Center" FontSize="12"
+                <TextBlock Text="{Binding DisplayName}" VerticalAlignment="Bottom" Height="32" Margin="6,0,6,4" TextAlignment="Center" FontSize="12"
                            TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="32" />
-                <TextBox Style="{StaticResource RenameBox}" Visibility="{Binding RenameVisibility}" VerticalAlignment="Top" Margin="4,98,4,0"
+                <TextBox Style="{StaticResource RenameBox}" Visibility="{Binding RenameVisibility}" VerticalAlignment="Bottom" Margin="4,0,4,10"
                          IsVisibleChanged="RenameBox_IsVisibleChanged" PreviewKeyDown="RenameBox_PreviewKeyDown" LostKeyboardFocus="RenameBox_LostKeyboardFocus" />
             </Grid>
             <DataTemplate.Triggers>
@@ -250,7 +267,7 @@
             <VirtualizingStackPanel />
         </ItemsPanelTemplate>
         <ItemsPanelTemplate x:Key="TilesPanel">
-            <f:TilePanel ItemWidth="120" ItemHeight="140" />
+            <f:TilePanel ItemWidth="{DynamicResource TileWidth}" ItemHeight="{DynamicResource TileHeight}" />
         </ItemsPanelTemplate>
 
         <!-- Sidebar entries -->
@@ -433,7 +450,7 @@
         </Border>
 
         <!-- Commands -->
-        <Border Grid.Row="2" Background="Transparent" Padding="10,0,10,8">
+        <Border x:Name="CommandBar" Grid.Row="2" Background="Transparent" Padding="10,0,10,8">
             <StackPanel Orientation="Horizontal">
                 <Button Style="{StaticResource Tool}" Click="NewMenu_Click" ToolTip="New folder (Ctrl+Shift+N) or file">
                     <StackPanel Orientation="Horizontal">
@@ -527,7 +544,7 @@
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Style="{StaticResource Icon}" Text="{Binding Glyph}" FontSize="15" Foreground="{Binding GlyphBrush}" Margin="0,0,12,0" />
+                                <TextBlock Style="{StaticResource SideGlyph}" Text="{Binding Glyph}" FontSize="15" Margin="0,0,12,0" />
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,5">
                                     <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
                                     <Grid Visibility="{Binding UsageVisibility}" Margin="0,4,0,1" Height="3">
@@ -536,7 +553,7 @@
                                             <ColumnDefinition Width="{Binding FreeStar}" />
                                         </Grid.ColumnDefinitions>
                                         <Border Grid.ColumnSpan="2" CornerRadius="1.5" Background="{DynamicResource EdgeBrush}" />
-                                        <Border CornerRadius="1.5" Background="{Binding UsageBrush}" />
+                                        <Border CornerRadius="1.5" Style="{StaticResource DriveUsage}" />
                                     </Grid>
                                     <TextBlock Text="{Binding Detail}" Visibility="{Binding UsageVisibility}" Foreground="{DynamicResource TextDimBrush}" FontSize="11" />
                                 </StackPanel>
@@ -546,7 +563,7 @@
                 </ListBox.ItemTemplate>
             </ListBox>
 
-            <GridSplitter Grid.Column="1" Width="8" Background="Transparent" HorizontalAlignment="Center" VerticalAlignment="Stretch"
+            <GridSplitter x:Name="SidebarSplitter" Grid.Column="1" Width="8" Background="Transparent" HorizontalAlignment="Center" VerticalAlignment="Stretch"
                           ResizeBehavior="PreviousAndNext" DragCompleted="Splitter_DragCompleted" Focusable="False" />
 
             <!-- The second folder (two panes) and the preview or details panel, beside the main one -->
@@ -573,7 +590,7 @@
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock Style="{StaticResource Icon}" Text="{Binding Glyph}" FontSize="24" Foreground="{Binding GlyphBrush}" Margin="0,0,14,0" />
+                                            <TextBlock Style="{StaticResource SideGlyph}" Text="{Binding Glyph}" FontSize="24" Margin="0,0,14,0" />
                                             <StackPanel Grid.Column="1">
                                                 <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                                                 <TextBlock Text="{Binding Detail}" Foreground="{DynamicResource TextDimBrush}" FontSize="11.5" TextTrimming="CharacterEllipsis" />
@@ -599,7 +616,7 @@
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock Style="{StaticResource Icon}" Text="{Binding Glyph}" FontSize="26" Foreground="{Binding GlyphBrush}" Margin="0,0,14,0" />
+                                            <TextBlock Style="{StaticResource SideGlyph}" Text="{Binding Glyph}" FontSize="26" Margin="0,0,14,0" />
                                             <StackPanel Grid.Column="1">
                                                 <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                                                 <Grid Margin="0,6,0,4" Height="4">
@@ -608,7 +625,7 @@
                                                         <ColumnDefinition Width="{Binding FreeStar}" />
                                                     </Grid.ColumnDefinitions>
                                                     <Border Grid.ColumnSpan="2" CornerRadius="2" Background="{DynamicResource EdgeBrush}" />
-                                                    <Border CornerRadius="2" Background="{Binding UsageBrush}" />
+                                                    <Border CornerRadius="2" Style="{StaticResource DriveUsage}" />
                                                 </Grid>
                                                 <TextBlock Text="{Binding Detail}" Foreground="{DynamicResource TextDimBrush}" FontSize="11.5" />
                                             </StackPanel>
@@ -699,7 +716,7 @@
         </Grid>
 
         <!-- Status -->
-        <Grid Grid.Row="4" Margin="16,4,10,6">
+        <Grid x:Name="StatusBar" Grid.Row="4" Margin="16,4,10,6">
             <TextBlock x:Name="Status" Foreground="{DynamicResource TextDimBrush}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,90,0" />
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                 <ToggleButton x:Name="DetailsToggle" Style="{StaticResource GhostButton}" Width="30" Height="26" Click="DetailsView_Click" ToolTip="Details (Ctrl+Shift+6)">

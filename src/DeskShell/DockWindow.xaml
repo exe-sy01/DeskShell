@@ -4,7 +4,7 @@
                      xmlns:appbar="clr-namespace:ManagedShell.AppBar;assembly=ManagedShell.AppBar"
                      Title="DeskShell Dock"
                      WindowStyle="None" AllowsTransparency="True" Background="Transparent"
-                     ResizeMode="NoResize" ShowInTaskbar="False" Topmost="True"
+                     ResizeMode="NoResize" ShowInTaskbar="False" ShowActivated="False" Topmost="True"
                      UseLayoutRounding="True" FontFamily="{StaticResource UiFont}"
                      Foreground="{DynamicResource TextBrush}">
     <appbar:AppBarWindow.Resources>
@@ -18,7 +18,7 @@
                 <Button.Template>
                     <ControlTemplate TargetType="Button">
                         <Grid>
-                            <Border x:Name="Bg" Background="Transparent" CornerRadius="4" Width="40" Height="40"
+                            <Border x:Name="Bg" Background="Transparent" CornerRadius="10" Width="40" Height="40"
                                     BorderThickness="1" BorderBrush="Transparent">
                                 <Grid Width="24" Height="24">
                                     <TextBlock x:Name="Fallback" Style="{StaticResource Icon}" Text="&#xE8A5;" FontSize="18" Visibility="Collapsed" />
@@ -56,22 +56,43 @@
         </DataTemplate>
     </appbar:AppBarWindow.Resources>
 
-    <Grid>
+    <DockPanel x:Name="DockRow" Margin="6,0" VerticalAlignment="Center">
+        <Border x:Name="SystemPill" DockPanel.Dock="Right" Margin="8,0,0,0" Padding="6,0" Visibility="Collapsed"
+                CornerRadius="15" Height="52" VerticalAlignment="Center" Background="{DynamicResource DockBrush}"
+                BorderBrush="{DynamicResource EdgeBrush}" BorderThickness="1" />
         <Border x:Name="Pill" HorizontalAlignment="Center" VerticalAlignment="Center"
-                Height="52" CornerRadius="8" Padding="6,0" AllowDrop="True" DragOver="Pill_DragOver" Drop="Pill_Drop"
+                Height="52" CornerRadius="15" Padding="8,0" AllowDrop="True" DragOver="Pill_DragOver" Drop="Pill_Drop"
                 Background="{DynamicResource DockBrush}" BorderBrush="{DynamicResource EdgeBrush}" BorderThickness="1">
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <DockPanel VerticalAlignment="Center">
                 <Button x:Name="ShellButton" Style="{StaticResource GhostButton}" Width="40" Height="40"
-                        ToolTip="Open shell" Click="ShellButton_Click">
+                        ToolTip="Open shell · Right-click for dock settings" Click="ShellButton_Click">
+                    <Button.ContextMenu>
+                        <ContextMenu><MenuItem Header="Dock settings" Click="DockSettings_Click" /></ContextMenu>
+                    </Button.ContextMenu>
                     <TextBlock Style="{StaticResource Icon}" Text="&#xE71D;" FontSize="17" />
                 </Button>
+                <Border x:Name="InlineSystem" DockPanel.Dock="Right" Visibility="Collapsed"
+                        BorderBrush="{DynamicResource EdgeBrush}" BorderThickness="1,0,0,0" Margin="6,0,0,0" Padding="6,0,0,0" />
                 <Rectangle Width="1" Margin="6,12" Fill="{DynamicResource EdgeBrush}" />
-                <ItemsControl x:Name="PinList" ItemTemplate="{StaticResource PinTemplate}"
-                              ItemsPanel="{StaticResource HorizontalPanel}" VerticalAlignment="Center" />
-                <Rectangle x:Name="PinDivider" Width="1" Margin="6,12" Fill="{DynamicResource EdgeBrush}" />
-                <ItemsControl x:Name="WindowList" ItemTemplate="{StaticResource TaskTemplate}"
-                              ItemsPanel="{StaticResource HorizontalPanel}" VerticalAlignment="Center" />
-            </StackPanel>
+                <Button x:Name="PreviousApps" Style="{StaticResource GhostButton}" Width="24" Visibility="Collapsed"
+                        ToolTip="Scroll left" AutomationProperties.Name="Scroll left" Click="ScrollApps_Click">
+                    <TextBlock Style="{StaticResource Icon}" Text="&#xE76B;" FontSize="12" />
+                </Button>
+                <Button x:Name="NextApps" Style="{StaticResource GhostButton}" Width="24" Visibility="Collapsed" DockPanel.Dock="Right"
+                        ToolTip="Scroll right" AutomationProperties.Name="Scroll right" Click="ScrollApps_Click">
+                    <TextBlock Style="{StaticResource Icon}" Text="&#xE76C;" FontSize="12" />
+                </Button>
+                <ScrollViewer x:Name="Apps" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled"
+                              ScrollChanged="Apps_ScrollChanged" PreviewMouseWheel="Apps_MouseWheel">
+                    <StackPanel Orientation="Horizontal">
+                        <ItemsControl x:Name="PinList" ItemTemplate="{StaticResource PinTemplate}"
+                                      ItemsPanel="{StaticResource HorizontalPanel}" VerticalAlignment="Center" />
+                        <Rectangle x:Name="PinDivider" Width="1" Margin="6,12" Fill="{DynamicResource EdgeBrush}" />
+                        <ItemsControl x:Name="WindowList" ItemTemplate="{StaticResource TaskTemplate}"
+                                      ItemsPanel="{StaticResource HorizontalPanel}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </ScrollViewer>
+            </DockPanel>
         </Border>
-    </Grid>
+    </DockPanel>
 </appbar:AppBarWindow>

@@ -54,6 +54,7 @@ public static class ScreenTime
 
     public static void Save()
     {
+        if (_timer == null) return;
         string json;
         lock (Gate) json = JsonSerializer.Serialize(_data);
         try

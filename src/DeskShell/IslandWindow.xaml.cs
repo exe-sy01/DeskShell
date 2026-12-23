@@ -27,7 +27,7 @@ public partial class IslandWindow : Window
     const double MomentGrow = 26;
     const double PeekWidth = 140, PeekHeight = 7;
 
-    static readonly Dictionary<string, string> PageNames = new()
+    internal static readonly IReadOnlyDictionary<string, string> PageNames = new Dictionary<string, string>
     {
         ["notifications"] = "Notifications", ["music"] = "Music", ["windows"] = "Open windows", ["programs"] = "Programs", ["clock"] = "Clock",
         ["call"] = "Voice call"
@@ -146,9 +146,10 @@ public partial class IslandWindow : Window
         DiscordLink.CallChanged += OnCallChanged;
         DiscordLink.MessageArrived += OnDiscordMessage;
         DiscordLink.MessagesChanged += OnDiscordMessagesChanged;
-        DockPins.Items.CollectionChanged += (_, _) => UpdateEmptyStates();
-        if (_windows is System.Collections.Specialized.INotifyCollectionChanged changes)
-            changes.CollectionChanged += (_, _) => UpdateEmptyStates();
+        DockPins.Items.CollectionChanged += OnItemsChanged;
+        var changes = _windows as System.Collections.Specialized.INotifyCollectionChanged;
+        if (changes != null) changes.CollectionChanged += OnItemsChanged;
+        ThemeManager.Changed += ApplyPillColours;
         if (App.Fullscreen != null) App.Fullscreen.Changed += UpdateVisibility;
         _ = RefreshMusicAsync(announce: false);
 
@@ -161,11 +162,20 @@ public partial class IslandWindow : Window
             DiscordLink.CallChanged -= OnCallChanged;
             DiscordLink.MessageArrived -= OnDiscordMessage;
             DiscordLink.MessagesChanged -= OnDiscordMessagesChanged;
+            DockPins.Items.CollectionChanged -= OnItemsChanged;
+            if (changes != null) changes.CollectionChanged -= OnItemsChanged;
+            ThemeManager.Changed -= ApplyPillColours;
+            ThemeManager.Release(Resources);
             _pageTimer.Stop();
+            _peekTimer?.Stop();
+            _hoverOpenTimer?.Stop();
             _momentTimer.Stop();
+            _singleClick?.Stop();
             if (App.Fullscreen != null) App.Fullscreen.Changed -= UpdateVisibility;
         };
     }
+
+    void OnItemsChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e) => UpdateEmptyStates();
 
     bool IncludeWindow(object item) =>
         item is ApplicationWindow { ShowInTaskbar: true } window &&
@@ -187,15 +197,7 @@ public partial class IslandWindow : Window
             b.CornerRadius = new CornerRadius(s.CornerRadius);
         }
 
-        Pill.Background = s.Surface switch
-        {
-            "glass" => new SolidColorBrush(Color.FromArgb(0xB0, 0x12, 0x11, 0x16)),
-            "tint" => new SolidColorBrush(Mix(Accent(), Color.FromRgb(0x05, 0x04, 0x07), 0.16)),
-            _ => (Brush)FindResource("IslandBrush")
-        };
-        if (s.Edge == "accent") Pill.BorderBrush = new SolidColorBrush(Color.FromArgb(0xB3, Accent().R, Accent().G, Accent().B));
-        else if (s.Edge == "none") Pill.BorderBrush = Brushes.Transparent;
-        else Pill.SetResourceReference(Border.BorderBrushProperty, "IslandEdgeBrush");
+        ApplyPillColours();
 
         Shadow.Visibility = s.Shadow == "none" ? Visibility.Collapsed : Visibility.Visible;
         ShadowEffect.BlurRadius = s.Shadow == "strong" ? 30 : 16;
@@ -231,7 +233,28 @@ public partial class IslandWindow : Window
         if (s.Peek) SetPeek(true, animate: false);
     }
 
-    static Color Accent() => Application.Current.Resources["AccentColor"] is Color c ? c : Color.FromRgb(0xD2, 0x9E, 0xDB);
+    void ApplyPillColours()
+    {
+        var palette = ThemeManager.Current;
+        foreach (var peer in _peerViews.Values.Concat(_speakerViews.Values))
+            if (peer.Ring.Effect is System.Windows.Media.Effects.DropShadowEffect glow) glow.Color = palette.Accent;
+        switch (_style.Surface)
+        {
+            case "glass":
+                Pill.Background = new SolidColorBrush(palette.Background with { A = 0xDB });
+                break;
+            case "tint":
+                Pill.Background = new SolidColorBrush(ThemePalette.Mix(palette.Background, palette.Accent, 0.16));
+                break;
+            default:
+                Pill.SetResourceReference(Border.BackgroundProperty, "IslandBrush");
+                break;
+        }
+
+        if (_style.Edge == "accent") Pill.BorderBrush = new SolidColorBrush(palette.Accent with { A = 0xB3 });
+        else if (_style.Edge == "none") Pill.BorderBrush = Brushes.Transparent;
+        else Pill.SetResourceReference(Border.BorderBrushProperty, "IslandEdgeBrush");
+    }
 
     static Color Mix(Color a, Color b, double amountOfA) => Color.FromRgb(
         (byte)(a.R * amountOfA + b.R * (1 - amountOfA)), (byte)(a.G * amountOfA + b.G * (1 - amountOfA)), (byte)(a.B * amountOfA + b.B * (1 - amountOfA)));
@@ -397,7 +420,7 @@ public partial class IslandWindow : Window
     void BuildPages()
     {
         // Music: art · title / artist · bars · ⏮ ⏯ ⏭
-        _art.Background = new SolidColorBrush(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF));
+        _art.SetResourceReference(Border.BackgroundProperty, "RaisedBrush");
         _art.Child = Glyph("", 12);
         var texts = Stack(_musicTitle, _musicArtist);
         texts.Margin = new Thickness(9, 0, 6, 0);
@@ -426,7 +449,7 @@ public partial class IslandWindow : Window
         _countChip.Height = 20;
         _countChip.CornerRadius = new CornerRadius(10);
         _countChip.Padding = new Thickness(6, 0, 6, 0);
-        _countChip.Background = new SolidColorBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF));
+        _countChip.SetResourceReference(Border.BackgroundProperty, "RaisedBrush");
         _countChip.Child = _notificationCount;
         _countChip.VerticalAlignment = VerticalAlignment.Center;
         _notificationCount.HorizontalAlignment = HorizontalAlignment.Center;
@@ -529,11 +552,14 @@ public partial class IslandWindow : Window
         Dots.Visibility = _style.PageDots && _pages.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
         Dots.Children.Clear();
         for (var i = 0; i < _pages.Count; i++)
-            Dots.Children.Add(new Ellipse
+        {
+            var dot = new Ellipse
             {
-                Width = 4, Height = 4, Margin = new Thickness(2, 0, 2, 0),
-                Fill = new SolidColorBrush(i == _page ? Colors.White : Color.FromArgb(0x47, 0xFF, 0xFF, 0xFF))
-            });
+                Width = 4, Height = 4, Margin = new Thickness(2, 0, 2, 0)
+            };
+            dot.SetResourceReference(Shape.FillProperty, i == _page ? "TextBrush" : "FaintBrush");
+            Dots.Children.Add(dot);
+        }
     }
 
     void RefreshPage()
@@ -589,7 +615,7 @@ public partial class IslandWindow : Window
         }
         else
         {
-            _art.Background = new SolidColorBrush(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF));
+            _art.SetResourceReference(Border.BackgroundProperty, "RaisedBrush");
             _art.Child ??= Glyph("", 12);
         }
 
@@ -863,17 +889,20 @@ public partial class IslandWindow : Window
     {
         var ring = new Ellipse { Width = 26, Height = 26, StrokeThickness = 2, Opacity = 0 };
         ring.SetResourceReference(Shape.StrokeProperty, "AccentBrush");
-        ring.Effect = new System.Windows.Media.Effects.DropShadowEffect { Color = Accent(), BlurRadius = 10, ShadowDepth = 0, Opacity = 0.95 };
-        var photo = new Ellipse { Width = 20, Height = 20, Fill = new SolidColorBrush(Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF)) };
+        ring.Effect = new System.Windows.Media.Effects.DropShadowEffect { Color = ThemeManager.Current.Accent, BlurRadius = 10, ShadowDepth = 0, Opacity = 0.95 };
+        var photo = new Ellipse { Width = 20, Height = 20 };
+        photo.SetResourceReference(Shape.FillProperty, "RaisedBrush");
         var initial = Line(10, bold: true);
         initial.HorizontalAlignment = HorizontalAlignment.Center;
         var badge = new Border
         {
             Width = 10, Height = 10, CornerRadius = new CornerRadius(5), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
-            Background = new SolidColorBrush(Color.FromRgb(0xC4, 0x2B, 0x1C)), BorderBrush = Brushes.Black, BorderThickness = new Thickness(1),
+            BorderThickness = new Thickness(1),
             Child = Glyph("\uE720", 6), Visibility = Visibility.Collapsed
         };
-        ((TextBlock)badge.Child).Foreground = Brushes.White;
+        badge.SetResourceReference(Border.BackgroundProperty, "DangerBrush");
+        badge.SetResourceReference(Border.BorderBrushProperty, "IslandBrush");
+        ((TextBlock)badge.Child).SetResourceReference(TextBlock.ForegroundProperty, "OnDangerBrush");
         var root = new Grid { Width = 26, Height = 26, Margin = new Thickness(0, 0, 2, 0) };
         root.Children.Add(ring);
         root.Children.Add(photo);
@@ -888,7 +917,8 @@ public partial class IslandWindow : Window
         {
             view.Avatar = peer.Avatar;
             var image = DiscordLink.Avatar(peer.Avatar);
-            view.Photo.Fill = image != null ? new ImageBrush(image) { Stretch = Stretch.UniformToFill } : new SolidColorBrush(Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF));
+            if (image != null) view.Photo.Fill = new ImageBrush(image) { Stretch = Stretch.UniformToFill };
+            else view.Photo.SetResourceReference(Shape.FillProperty, "RaisedBrush");
         }
         view.Initial.Text = view.Avatar == null && peer.Name.Length > 0 ? peer.Name[..1].ToUpperInvariant() : "";
         view.Badge.Visibility = peer.Muted || peer.Deafened ? Visibility.Visible : Visibility.Collapsed;

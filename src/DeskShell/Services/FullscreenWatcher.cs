@@ -15,6 +15,10 @@ public sealed class FullscreenWatcher : IDisposable
     readonly DispatcherTimer _timer;
     readonly uint _ownPid = (uint)Environment.ProcessId;
     HashSet<IntPtr> _covered = new();
+    internal IReadOnlySet<IntPtr> MaximisedMonitors { get; private set; } = new HashSet<IntPtr>();
+
+    // Maximisation affects the dock alone. Keep it out of game mode and the fullscreen event.
+    internal event Action? MaximisedChanged;
 
     /// <summary>Raised on the UI thread when a monitor becomes covered or uncovered.</summary>
     public event Action? Changed;
@@ -46,6 +50,7 @@ public sealed class FullscreenWatcher : IDisposable
     void Check()
     {
         var covered = new HashSet<IntPtr>();
+        var maximised = new HashSet<IntPtr>();
         var decided = new HashSet<IntPtr>();
         var foreground = GetForegroundWindow();
         var foregroundFullscreen = false;
@@ -53,13 +58,17 @@ public sealed class FullscreenWatcher : IDisposable
         // window on each monitor decides whether that monitor is covered.
         EnumWindows((hwnd, _) =>
         {
-            if (Ignore(hwnd, out var rect)) return true;
+            if (Ignore(hwnd, out var rect, out var own, out var zoomed)) return true;
             var monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-            if (decided.Contains(monitor)) return true;
+            // A smaller window or dialog in front must not bring the dock back over a maximised app.
+            if (zoomed) maximised.Add(monitor);
+            if (own || decided.Contains(monitor)) return true;
             var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
             if (!GetMonitorInfo(monitor, ref info)) return true;
-            var m = info.rcMonitor;
-            if (rect.Left <= m.Left && rect.Top <= m.Top && rect.Right >= m.Right && rect.Bottom >= m.Bottom && !IsMaximisedApp(hwnd))
+            // A framed maximised window can fill the monitor after the dock gives up its strip.
+            // A borderless game can be zoomed too, but should still count as fullscreen.
+            var maximisedApp = zoomed && (GetWindowLong(hwnd, GWL_STYLE) & WS_THICKFRAME) != 0;
+            if (CoversMonitor(rect.Bounds, info.rcMonitor.Bounds, maximisedApp))
             {
                 covered.Add(monitor);
                 decided.Add(monitor);
@@ -74,37 +83,46 @@ public sealed class FullscreenWatcher : IDisposable
             return true;
         }, IntPtr.Zero);
 
-        if (covered.SetEquals(_covered) && foregroundFullscreen == ForegroundFullscreen) return;
+        var maximisedChanged = !maximised.SetEquals(MaximisedMonitors);
+        var fullscreenChanged = !covered.SetEquals(_covered) || foregroundFullscreen != ForegroundFullscreen;
+        if (!maximisedChanged && !fullscreenChanged) return;
+
+        // Publish both sets before callbacks so transitions between the two cannot flash the dock.
+        MaximisedMonitors = maximised;
         _covered = covered;
         ForegroundFullscreen = foregroundFullscreen;
-        ForegroundTitle = foregroundFullscreen ? TitleOf(foreground) : null;
-        Log.Info($"Fullscreen: {covered.Count} monitor(s) covered");
-        Changed?.Invoke();
+        if (maximisedChanged) MaximisedChanged?.Invoke();
+        if (fullscreenChanged)
+        {
+            ForegroundTitle = foregroundFullscreen ? TitleOf(foreground) : null;
+            Log.Info($"Fullscreen: {covered.Count} monitor(s) covered");
+            Changed?.Invoke();
+        }
     }
 
-    bool Ignore(IntPtr hwnd, out RECT rect)
+    internal static bool CoversMonitor(System.Drawing.Rectangle window, System.Drawing.Rectangle monitor, bool maximisedApp) =>
+        !maximisedApp && window.Contains(monitor);
+
+    bool Ignore(IntPtr hwnd, out RECT rect, out bool own, out bool zoomed)
     {
         rect = default;
+        zoomed = false;
+        own = false;
         if (!IsWindowVisible(hwnd) || IsIconic(hwnd)) return true;
         if (DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, out int cloaked, sizeof(int)) == 0 && cloaked != 0) return true;
         // Overlays (Steam, Discord, NVIDIA) and tool windows: click-through, non-activating or tool-style
         var ex = GetWindowLong(hwnd, GWL_EXSTYLE);
         if ((ex & (WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE)) != 0) return true;
         GetWindowThreadProcessId(hwnd, out var pid);
-        if (pid == _ownPid) return true;
+        own = pid == _ownPid;
+        zoomed = IsZoomed(hwnd);
+        if (own && !zoomed) return true;
         var cls = new StringBuilder(64);
         GetClassName(hwnd, cls, cls.Capacity);
         if (cls.ToString() is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd") return true;
         if (DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, out rect, Marshal.SizeOf<RECT>()) != 0 && !GetWindowRect(hwnd, out rect)) return true;
         return rect.Right - rect.Left <= 0 || rect.Bottom - rect.Top <= 0;
     }
-
-    /// <summary>
-    /// An ordinary maximised window (it has a resizable frame). With nothing reserved at the screen's
-    /// edges it fills the whole monitor, but it's an app in normal use, not a game or video.
-    /// Borderless games that maximise themselves have no frame, so they still count.
-    /// </summary>
-    static bool IsMaximisedApp(IntPtr hwnd) => IsZoomed(hwnd) && (GetWindowLong(hwnd, GWL_STYLE) & WS_THICKFRAME) != 0;
 
     static string TitleOf(IntPtr hwnd)
     {
@@ -126,7 +144,11 @@ public sealed class FullscreenWatcher : IDisposable
     const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
     const int DWMWA_CLOAKED = 14;
 
-    [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] struct RECT
+    {
+        public int Left, Top, Right, Bottom;
+        public readonly System.Drawing.Rectangle Bounds => System.Drawing.Rectangle.FromLTRB(Left, Top, Right, Bottom);
+    }
     [StructLayout(LayoutKind.Sequential)] struct MONITORINFO { public int cbSize; public RECT rcMonitor, rcWork; public int dwFlags; }
     delegate bool EnumProc(IntPtr hwnd, IntPtr lParam);
 

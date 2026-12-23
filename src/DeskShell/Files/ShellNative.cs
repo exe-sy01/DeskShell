@@ -257,12 +257,12 @@ internal static class ShellNative
     [DllImport("uxtheme.dll", EntryPoint = "#135")] static extern int SetPreferredAppMode(int mode);
     [DllImport("uxtheme.dll", EntryPoint = "#136")] static extern void FlushMenuThemes();
 
-    /// <summary>Makes the shell's own context menus dark, like the rest of the window (Windows 10 1903 and later).</summary>
-    public static void UseDarkMenus()
+    /// <summary>Keep native context menus in the same light/dark mode as the host.</summary>
+    public static void ApplyMenuTheme()
     {
         try
         {
-            SetPreferredAppMode(2); // force dark
+            SetPreferredAppMode(ThemeManager.IsDark ? 2 : 3); // ForceDark / ForceLight
             FlushMenuThemes();
         }
         catch

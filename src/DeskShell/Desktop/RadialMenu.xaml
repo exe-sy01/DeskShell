@@ -1,0 +1,22 @@
+<Window x:Class="DeskShell.Desktop.RadialMenu" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="DeskShell radial menu" Width="320" Height="320"
+        WindowStyle="None" ResizeMode="NoResize" AllowsTransparency="True" Background="Transparent"
+        ShowInTaskbar="False" Topmost="True" WindowStartupLocation="Manual" FontFamily="{StaticResource UiFont}">
+    <Window.Resources>
+        <ControlTemplate x:Key="Wedge" TargetType="Button">
+            <Grid><Path x:Name="Face" Data="{TemplateBinding Tag}" Fill="{DynamicResource CardBrush}" Stroke="{DynamicResource EdgeBrush}" StrokeThickness="1.5"/>
+                <ContentPresenter IsHitTestVisible="False"/></Grid>
+            <ControlTemplate.Triggers>
+                <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Face" Property="Fill" Value="{DynamicResource TileHoverBrush}"/><Setter TargetName="Face" Property="Stroke" Value="{DynamicResource AccentBrush}"/></Trigger>
+                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Face" Property="Fill" Value="{DynamicResource BgBrush}"/><Setter TargetName="Face" Property="Stroke" Value="{DynamicResource AccentBrush}"/></Trigger>
+            </ControlTemplate.Triggers>
+        </ControlTemplate>
+    </Window.Resources>
+    <Grid x:Name="Wheel">
+        <Ellipse Width="306" Height="306" Fill="{DynamicResource BgBrush}" IsHitTestVisible="False"/>
+        <Button x:Name="Cancel" Width="90" Height="90" Foreground="{DynamicResource TextDimBrush}" Content="Close" Click="CancelClick">
+            <Button.Template><ControlTemplate TargetType="Button"><Grid><Ellipse Fill="{DynamicResource BgBrush}" Stroke="{DynamicResource EdgeBrush}"/>
+                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Grid></ControlTemplate></Button.Template>
+        </Button>
+    </Grid>
+</Window>

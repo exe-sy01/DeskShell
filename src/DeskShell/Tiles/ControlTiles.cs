@@ -150,7 +150,7 @@ public sealed class MediaTile : TileBase
     public MediaTile(ShellContext c) : base(c)
     {
         Padding = new Thickness(10, 8, 8, 8);
-        _art.Background = Res<Brush>("TileHoverBrush");
+        _art.SetResourceReference(Border.BackgroundProperty, "TileHoverBrush");
 
         var text = new StackPanel { Margin = new Thickness(12, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
         text.Children.Add(_title);
@@ -177,7 +177,9 @@ public sealed class MediaTile : TileBase
         grid.Children.Add(_empty);
         Child = grid;
 
-        c.Media.Changed += () => Dispatcher.InvokeAsync(OnOpened);
+        void Refresh() => Dispatcher.InvokeAsync(OnOpened);
+        Loaded += (_, _) => c.Media.Changed += Refresh;
+        Unloaded += (_, _) => c.Media.Changed -= Refresh;
     }
 
     public override string Id => "media";
@@ -192,7 +194,7 @@ public sealed class MediaTile : TileBase
         _controls.Visibility = _title.Visibility = _artist.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
         if (now == null)
         {
-            _art.Background = Res<Brush>("TileHoverBrush");
+            _art.SetResourceReference(Border.BackgroundProperty, "TileHoverBrush");
             _art.Child = Icon("", 18);
             return;
         }
@@ -200,7 +202,8 @@ public sealed class MediaTile : TileBase
         _artist.Text = now.Artist;
         _play.Text = now.IsPlaying ? "" : "";
         _art.Child = now.Art == null ? Icon("", 18) : null;
-        _art.Background = now.Art != null ? new ImageBrush(now.Art) { Stretch = Stretch.UniformToFill } : Res<Brush>("TileHoverBrush");
+        if (now.Art != null) _art.Background = new ImageBrush(now.Art) { Stretch = Stretch.UniformToFill };
+        else _art.SetResourceReference(Border.BackgroundProperty, "TileHoverBrush");
     }
 }
 
@@ -229,8 +232,8 @@ public sealed class AudioOutputTile : TileBase
         Child = grid;
 
         MouseLeftButtonUp += (_, _) => ShowDevices();
-        MouseEnter += (_, _) => Background = Res<Brush>("TileHoverBrush");
-        MouseLeave += (_, _) => Background = Res<Brush>("TileBrush");
+        MouseEnter += (_, _) => SetResourceReference(BackgroundProperty, "TileHoverBrush");
+        MouseLeave += (_, _) => SetResourceReference(BackgroundProperty, "TileBrush");
     }
 
     public override string Id => "audioout";
@@ -287,8 +290,10 @@ public sealed class StatsTile : TileBase
             var value = Text("—", 17, bold: true);
             value.FontFamily = Res<FontFamily>("DisplayFont");
             col.Children.Add(value);
-            var track = new Border { Height = 4, CornerRadius = new CornerRadius(2), Background = Res<Brush>("TileHoverBrush"), Margin = new Thickness(0, 4, 0, 0) };
-            var bar = new Border { Height = 4, CornerRadius = new CornerRadius(2), Background = Res<Brush>("AccentBrush"), HorizontalAlignment = HorizontalAlignment.Left, Width = 0 };
+            var track = new Border { Height = 4, CornerRadius = new CornerRadius(2), Margin = new Thickness(0, 4, 0, 0) };
+            var bar = new Border { Height = 4, CornerRadius = new CornerRadius(2), HorizontalAlignment = HorizontalAlignment.Left, Width = 0 };
+            track.SetResourceReference(Border.BackgroundProperty, "TileHoverBrush");
+            bar.SetResourceReference(Border.BackgroundProperty, "AccentBrush");
             track.Child = bar;
             col.Children.Add(track);
             Grid.SetColumn(col, i);
@@ -326,7 +331,7 @@ public sealed class StatsTile : TileBase
         _rows[i].Value.Text = text;
         var track = (Border)_rows[i].Bar.Parent;
         _rows[i].Bar.Width = Math.Max(0, track.ActualWidth * Math.Clamp(percent, 0, 100) / 100);
-        _rows[i].Bar.Background = Res<Brush>(percent > 85 ? "DangerBrush" : "AccentBrush");
+        _rows[i].Bar.SetResourceReference(Border.BackgroundProperty, percent > 85 ? "DangerBrush" : "AccentBrush");
     }
 }
 

@@ -23,6 +23,7 @@ namespace DeskShell;
 public partial class ShellWindow : Window
 {
     readonly ShellContext _context;
+    internal ShellContext TileContext => _context;
     readonly WindowBoard _board;
     readonly DispatcherTimer _clock;
     bool _forceClose;
@@ -37,7 +38,9 @@ public partial class ShellWindow : Window
     public ShellWindow(ShellManager shell, AppIndex apps, ClipboardHistory clipboard, MediaService media)
     {
         InitializeComponent();
+        Power.CloseHost = () => CloseShell(immediate: true);
         ThemeManager.Use(Resources);
+        Closed += (_, _) => ThemeManager.Release(Resources);
 
         var toggles = new SystemToggles();
         _context = new ShellContext
@@ -111,8 +114,8 @@ public partial class ShellWindow : Window
         Backdrop.Background = new SolidColorBrush(Color.FromArgb((byte)Math.Round(Math.Clamp(style.Dim, 0, 100) * 2.55), 0, 0, 0));
         FitToScreen();
 
+        WmNative.Activate(hwnd);
         Activate();
-        Native.SetForegroundWindow(hwnd);
         SearchBox.Focus();
         Keyboard.Focus(SearchBox);
 
@@ -317,6 +320,7 @@ public partial class ShellWindow : Window
 
     public void CloseShell(bool immediate = false)
     {
+        Power.Dismiss();
         if (!IsOpen) return;
         EndAppMenu();
         IsOpen = false;
@@ -397,6 +401,7 @@ public partial class ShellWindow : Window
 
     void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (Power.IsKeyboardFocusWithin && e.Key == Key.Enter) return;
         if (e.Key == Key.Escape)
         {
             if (_editing) SetEditing(false);
@@ -550,14 +555,6 @@ public partial class ShellWindow : Window
             AddTile(setting.Id, setting.Width, setting.Height);
     }
 
-    /// <summary>Recreates the tiles (after a theme change), keeping the layout.</summary>
-    public void RebuildTiles()
-    {
-        BuildTiles();
-        if (IsOpen)
-            foreach (var host in Hosts) SafeCall(host.Tile.OnOpened);
-    }
-
     public void ResetTiles()
     {
         App.Settings.Tiles = Settings.DefaultTiles();
@@ -634,7 +631,6 @@ public partial class ShellWindow : Window
         AddTilesBar.Children.Add(new TextBlock
         {
             Text = "Drag tiles to move them. Add:",
-            Foreground = (Brush)FindResource("TextDimBrush"),
             FontSize = 12.5,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(2, 0, 10, 6)
@@ -642,7 +638,7 @@ public partial class ShellWindow : Window
         var missing = TileFactory.AllIds.Where(id => Hosts.All(h => h.Tile.Id != id)).ToList();
         if (missing.Count == 0)
         {
-            AddTilesBar.Children.Add(new TextBlock { Text = "every tile is already on", Foreground = (Brush)FindResource("TextDimBrush"), FontSize = 12.5, Margin = new Thickness(0, 0, 0, 6) });
+            AddTilesBar.Children.Add(new TextBlock { Text = "every tile is already on", FontSize = 12.5, Margin = new Thickness(0, 0, 0, 6) });
             return;
         }
         foreach (var id in missing)
@@ -709,45 +705,6 @@ public partial class ShellWindow : Window
     }
 
     // ---------- footer ----------
-
-    void Lock_Click(object sender, RoutedEventArgs e)
-    {
-        CloseShell(immediate: true);
-        ShellHelper.Lock();
-    }
-
-    void Sleep_Click(object sender, RoutedEventArgs e)
-    {
-        CloseShell(immediate: true);
-        PowerHelper.Sleep();
-    }
-
-    void Restart_Click(object sender, RoutedEventArgs e) => Confirm(RestartButton, "Click again to restart", PowerHelper.Reboot);
-
-    void Shutdown_Click(object sender, RoutedEventArgs e) => Confirm(ShutdownButton, "Click again to shut down", PowerHelper.Shutdown);
-
-    /// <summary>First click arms the button for three seconds; a second click does it.</summary>
-    void Confirm(Button button, string prompt, Action action)
-    {
-        if (Equals(button.Content, prompt))
-        {
-            CloseShell(immediate: true);
-            action();
-            return;
-        }
-
-        var original = button.Content;
-        button.Content = prompt;
-        button.Background = (Brush)FindResource("DangerBrush");
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
-        timer.Tick += (_, _) =>
-        {
-            timer.Stop();
-            button.Content = original;
-            button.ClearValue(BackgroundProperty);
-        };
-        timer.Start();
-    }
 
     void Overview_Click(object sender, RoutedEventArgs e) => App.Instance.Overview.OpenOverview();
 

@@ -89,15 +89,15 @@ public partial class AppDrawerWindow : Window
     readonly List<DrawerCell> _cells = new();
     int _selected = -1;
     bool _forceClose;
-    DispatcherTimer? _confirmTimer;
-    string? _armed;
 
     public bool IsOpen { get; private set; }
 
     public AppDrawerWindow(AppIndex apps)
     {
         InitializeComponent();
+        Power.CloseHost = CloseDrawer;
         ThemeManager.Use(Resources);
+        Closed += (_, _) => ThemeManager.Release(Resources);
         _apps = apps;
         Deactivated += (_, _) => CloseDrawer();
         ToolsMenu.Fill(ToolsButton.ContextMenu, CloseDrawer);
@@ -114,7 +114,9 @@ public partial class AppDrawerWindow : Window
 
         var style = App.Settings.Island;
         var hasIsland = App.Settings.ShowIsland && (App.Settings.IslandOnAllMonitors || screen.Primary);
-        _notch = App.Instance.NotchOn(screen);
+        var nextNotch = App.Instance.NotchOn(screen);
+        if (_notch is { IsLoaded: true } previous && previous != nextNotch) previous.SetDrawerOpen(false);
+        _notch = nextNotch;
         var scale = WmNative.ScaleFor(screen.HMonitor);
         var b = screen.Bounds;
         // Out of the notch: flush with the top of the screen. Otherwise below the island.
@@ -125,7 +127,6 @@ public partial class AppDrawerWindow : Window
 
         SearchBox.Text = "";
         SearchFilesButton.Visibility = App.Settings.FileSearch ? Visibility.Visible : Visibility.Collapsed;
-        DisarmPower();
         ShowBrowse();
 
         Panel.Opacity = 0;
@@ -163,17 +164,18 @@ public partial class AppDrawerWindow : Window
     public void CloseDrawer()
     {
         if (!IsOpen) return;
+        Power.Dismiss();
         IsOpen = false;
         if (_notch != null)
         {
             // Shrink back into the notch, then hand the top of the screen back to it.
-            var notch = _notch;
             var shrink = new DoubleAnimation(0, TimeSpan.FromMilliseconds(230)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut } };
             shrink.Completed += (_, _) =>
             {
                 if (IsOpen) return; // opened again meanwhile
                 FinishClosing();
-                notch.SetDrawerOpen(false);
+                if (_notch is { IsLoaded: true }) _notch.SetDrawerOpen(false);
+                _notch = null;
             };
             BeginAnimation(MorphProperty, shrink);
             return;
@@ -196,11 +198,18 @@ public partial class AppDrawerWindow : Window
     Notch.NotchWindow? _notch;
     System.Windows.Media.Effects.Effect? _shadow;
 
+    internal void ReplaceNotch(Notch.NotchWindow old, Notch.NotchWindow replacement)
+    {
+        if (_notch != old) return;
+        _notch = replacement;
+        replacement.SetDrawerOpen(true);
+    }
+
     public static readonly DependencyProperty MorphProperty = DependencyProperty.Register("Morph", typeof(double), typeof(AppDrawerWindow),
         new PropertyMetadata(0.0, (d, _) => ((AppDrawerWindow)d).LayoutMorph()));
 
     /// <summary>With the notch, the drawer is the notch grown big: flush with the top, flaring into it, no floating card.</summary>
-    void SetNotchLook(bool notch)
+    internal void SetNotchLook(bool notch)
     {
         _shadow ??= Panel.Effect;
         Morph.Visibility = notch ? Visibility.Visible : Visibility.Collapsed;
@@ -224,9 +233,9 @@ public partial class AppDrawerWindow : Window
         const double ear = Notch.NotchWindow.Ear;
         var bigW = Width - Panel.Margin.Left - Panel.Margin.Right;
         var bigH = Height - Panel.Margin.Bottom;
-        var w = Notch.NotchWindow.SmallW + (bigW - Notch.NotchWindow.SmallW) * p;
-        var h = Notch.NotchWindow.SmallH + (bigH - Notch.NotchWindow.SmallH) * p;
-        var r = Notch.NotchWindow.SmallR + (28 - Notch.NotchWindow.SmallR) * Math.Clamp(p, 0, 1);
+        var w = _notch.Face.Width + (bigW - _notch.Face.Width) * p;
+        var h = _notch.Face.Height + (bigH - _notch.Face.Height) * p;
+        var r = _notch.Face.Radius + (28 - _notch.Face.Radius) * Math.Clamp(p, 0, 1);
         var left = (Width - (w + 2 * ear)) / 2;
         Morph.Data = Notch.NotchShape.Fill(left, w, h, ear, r);
         // The contents fade in once there's room for them (and out first when closing), inside the shape.
@@ -367,6 +376,7 @@ public partial class AppDrawerWindow : Window
 
     void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (Power.IsKeyboardFocusWithin && e.Key == Key.Enter) return;
         switch (e.Key)
         {
             case Key.Escape:
@@ -541,47 +551,4 @@ public partial class AppDrawerWindow : Window
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     static extern int SHGetKnownFolderPath(ref Guid id, uint flags, IntPtr token, [MarshalAs(UnmanagedType.LPWStr)] out string path);
-
-    // ---------- power ----------
-
-    void Lock_Click(object sender, RoutedEventArgs e)
-    {
-        CloseDrawer();
-        ShellHelper.Lock();
-    }
-
-    void Sleep_Click(object sender, RoutedEventArgs e)
-    {
-        CloseDrawer();
-        PowerHelper.Sleep();
-    }
-
-    void Restart_Click(object sender, RoutedEventArgs e) => Confirm("restart", PowerHelper.Reboot);
-    void Shutdown_Click(object sender, RoutedEventArgs e) => Confirm("shut down", PowerHelper.Shutdown);
-
-    /// <summary>First click arms it for three seconds; a second click does it.</summary>
-    void Confirm(string what, Action action)
-    {
-        if (_armed == what)
-        {
-            DisarmPower();
-            CloseDrawer();
-            action();
-            return;
-        }
-        _armed = what;
-        PowerPrompt.Text = $"Click again to {what}";
-        PowerPrompt.Visibility = Visibility.Visible;
-        Links.Visibility = Visibility.Collapsed;
-        _confirmTimer?.Stop();
-        _confirmTimer = new DispatcherTimer(TimeSpan.FromSeconds(3), DispatcherPriority.Normal, (_, _) => DisarmPower(), Dispatcher);
-    }
-
-    void DisarmPower()
-    {
-        _confirmTimer?.Stop();
-        _armed = null;
-        PowerPrompt.Visibility = Visibility.Collapsed;
-        Links.Visibility = Visibility.Visible;
-    }
 }

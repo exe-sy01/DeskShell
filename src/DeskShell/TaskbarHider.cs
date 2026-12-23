@@ -16,16 +16,21 @@ namespace DeskShell;
 internal sealed class TaskbarHider
 {
     readonly DispatcherTimer _timer;
+    readonly Action _protectionLost;
     long _lastLogged;
 
-    public TaskbarHider()
+    public TaskbarHider(Action protectionLost)
     {
+        _protectionLost = protectionLost;
         _timer = new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Background, (_, _) => Tick(), Dispatcher.CurrentDispatcher);
         _timer.Stop();
     }
 
-    public void Start()
+    public bool IsHiding => _timer.IsEnabled;
+
+    public bool Start()
     {
+        if (!TaskbarGuard.TryArm()) return false;
         foreach (var hwnd in ExplorerTaskbars())
             if (IsWindowVisible(hwnd)) ShowWindowAsync(hwnd, SW_HIDE);
 
@@ -40,6 +45,7 @@ internal sealed class TaskbarHider
             _timer.Interval = TimeSpan.FromMilliseconds(250);
         };
         relax.Start();
+        return true;
     }
 
     public void Stop()
@@ -73,6 +79,14 @@ internal sealed class TaskbarHider
     {
         try
         {
+            if (!TaskbarGuard.IsReady)
+            {
+                Log.Info("Taskbar watchdog stopped; restoring the Windows taskbar");
+                Stop();
+                TaskbarGuard.Disarm();
+                _protectionLost();
+                return;
+            }
             foreach (var hwnd in ExplorerTaskbars())
             {
                 if (!IsWindowVisible(hwnd)) continue;

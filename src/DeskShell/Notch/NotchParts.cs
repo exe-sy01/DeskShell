@@ -8,6 +8,39 @@ namespace DeskShell.Notch;
 /// <summary>The notch's outline: flat against the top of the screen, flaring into it with two inward curves, rounded at the bottom.</summary>
 static class NotchShape
 {
+    // A single contour serves the surface and the panel clip throughout the reveal.
+    internal sealed class Outline
+    {
+        readonly PathFigure _figure = new() { IsClosed = true };
+        readonly QuadraticBezierSegment _leftEar = new(), _rightEar = new();
+        readonly LineSegment _left = new(), _bottom = new(), _right = new();
+        readonly ArcSegment _leftCorner = new(), _rightCorner = new();
+        internal PathGeometry Geometry { get; } = new();
+
+        internal Outline()
+        {
+            foreach (var segment in new PathSegment[] { _leftEar, _left, _leftCorner, _bottom, _rightCorner, _right, _rightEar })
+                _figure.Segments.Add(segment);
+            Geometry.Figures.Add(_figure);
+        }
+
+        internal void Resize(double x, double width, double height, double ear, double radius)
+        {
+            var left = x + ear;
+            var right = left + width;
+            _figure.StartPoint = new Point(x, 0);
+            _leftEar.Point1 = new Point(left, 0);
+            _leftEar.Point2 = new Point(left, ear);
+            _left.Point = new Point(left, height - radius);
+            _leftCorner.Size = _rightCorner.Size = new Size(radius, radius);
+            _leftCorner.Point = new Point(left + radius, height);
+            _bottom.Point = new Point(right - radius, height);
+            _rightCorner.Point = new Point(right, height - radius);
+            _right.Point = new Point(right, ear);
+            _rightEar.Point1 = new Point(right, 0);
+            _rightEar.Point2 = new Point(right + ear, 0);
+        }
+    }
     /// <summary>The filled shape. <paramref name="width"/> is the body without its two flares.</summary>
     public static Geometry Fill(double left, double width, double height, double ear, double radius)
     {
@@ -59,7 +92,7 @@ sealed class Ring : FrameworkElement
     public double Value { get => (double)GetValue(ValueProperty); set => SetValue(ValueProperty, value); }
     public double Thickness { get; set; } = 5;
     public Brush Track { get; set; } = ThemeManager.Brushes.Raised;
-    public Brush Fill { get; set; } = Brushes.OrangeRed;
+    public Brush Fill { get; set; } = ThemeManager.Brushes.Accent;
     public double TextSize { get; set; } = 12;
 
     protected override void OnRender(DrawingContext dc)
@@ -202,16 +235,17 @@ static class UI
     }
 
     /// <summary>A text button shaped like a pill.</summary>
-    public static Button Pill(string text, Action click, string? glyph = null)
+    public static Button Pill(string text, Action click, string? glyph = null, bool primary = false)
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal };
-        if (glyph != null) row.Children.Add(new TextBlock { Text = glyph, FontFamily = Icons, FontSize = 12, Foreground = Text, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 7, 0) });
-        row.Children.Add(Label(text, 12.5));
-        var bg = new Border { CornerRadius = new CornerRadius(14), Background = Raised, Padding = new Thickness(13, 6, 13, 6), Child = row };
+        var ink = primary ? ThemeManager.Brushes.OnAccent : Text;
+        if (glyph != null) row.Children.Add(new TextBlock { Text = glyph, FontFamily = Icons, FontSize = 12, Foreground = ink, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 7, 0) });
+        row.Children.Add(Label(text, 12.5, bold: primary, brush: ink));
+        var bg = new Border { CornerRadius = new CornerRadius(14), Background = primary ? Accent : Raised, Padding = new Thickness(13, 6, 13, 6), Child = row };
         var button = new Button { Content = bg, Cursor = System.Windows.Input.Cursors.Hand, Template = Bare(), Focusable = false, Margin = new Thickness(0, 0, 8, 0) };
         System.Windows.Automation.AutomationProperties.SetName(button, text);
-        button.MouseEnter += (_, _) => bg.Background = RaisedHover;
-        button.MouseLeave += (_, _) => bg.Background = Raised;
+        button.MouseEnter += (_, _) => { if (primary) bg.Opacity = 0.88; else bg.Background = RaisedHover; };
+        button.MouseLeave += (_, _) => { if (primary) bg.Opacity = 1; else bg.Background = Raised; };
         button.Click += (_, _) => click();
         return button;
     }

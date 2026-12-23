@@ -108,8 +108,11 @@ internal abstract class ThumbnailWindow : Window
 
     protected void Highlight(Card? selected)
     {
-        var accent = (Brush)Application.Current.FindResource("AccentBrush");
-        foreach (var c in Cards) c.Ring.BorderBrush = c == selected ? accent : Brushes.Transparent;
+        foreach (var c in Cards)
+        {
+            if (c == selected) c.Ring.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
+            else c.Ring.BorderBrush = Brushes.Transparent;
+        }
     }
 
     protected void RegisterThumbnails()

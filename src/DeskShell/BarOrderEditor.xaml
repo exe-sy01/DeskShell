@@ -1,0 +1,53 @@
+<UserControl x:Class="DeskShell.BarOrderEditor"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StackPanel>
+        <TextBlock x:Name="Heading" FontSize="16" FontWeight="SemiBold" />
+        <TextBlock x:Name="Description" Foreground="{DynamicResource TextDimBrush}" TextWrapping="Wrap" Margin="0,4,0,9" />
+        <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+            <ListBox x:Name="OrderList" Background="{DynamicResource BgBrush}" Foreground="{DynamicResource TextBrush}"
+                     BorderBrush="{DynamicResource EdgeBrush}" BorderThickness="1" Padding="3" MaxHeight="143"
+                     HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                     ItemContainerStyle="{StaticResource ResultItem}" AutomationProperties.LabeledBy="{Binding ElementName=Heading}"
+                     SelectionChanged="SelectionChanged" PreviewKeyDown="OrderKeyDown" AllowDrop="True"
+                     PreviewMouseLeftButtonDown="BeginDrag" PreviewMouseLeftButtonUp="EndDrag" PreviewMouseMove="DragItem"
+                     DragOver="DragOverItem" Drop="DropItem">
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Left" Text="&#xE76F;" Style="{StaticResource Icon}" FontSize="12"
+                                       Foreground="{DynamicResource TextDimBrush}" Margin="0,0,10,0" />
+                            <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" />
+                        </DockPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+            <TextBlock x:Name="EmptyList" Text="No items" IsHitTestVisible="False" Foreground="{DynamicResource TextDimBrush}"
+                       VerticalAlignment="Center" Margin="14,9" Visibility="Collapsed" />
+            <StackPanel Grid.Column="1" Margin="8,0,0,0">
+                <Button x:Name="MoveUp" Style="{StaticResource GhostButton}" Height="30" Click="MoveUp_Click" ToolTip="Move up (Alt+Up)" AutomationProperties.Name="Move up">
+                    <TextBlock Style="{StaticResource Icon}" Text="&#xE70E;" FontSize="12" />
+                </Button>
+                <Button x:Name="MoveDown" Style="{StaticResource GhostButton}" Height="30" Click="MoveDown_Click" ToolTip="Move down (Alt+Down)" AutomationProperties.Name="Move down">
+                    <TextBlock Style="{StaticResource Icon}" Text="&#xE70D;" FontSize="12" />
+                </Button>
+                <Button x:Name="Remove" Style="{StaticResource GhostButton}" Height="30" Click="Remove_Click" ToolTip="Hide selected item" AutomationProperties.Name="Hide selected item">
+                    <TextBlock Style="{StaticResource Icon}" Text="&#xE711;" FontSize="12" />
+                </Button>
+            </StackPanel>
+        </Grid>
+        <DockPanel x:Name="AddRow" Margin="0,8,44,0" LastChildFill="False">
+            <ComboBox x:Name="AvailableList" Style="{StaticResource Choices}" Width="190" Height="29"
+                      MaxDropDownHeight="240" AutomationProperties.Name="Hidden items">
+                <ComboBox.ItemTemplate>
+                    <DataTemplate>
+                        <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" />
+                    </DataTemplate>
+                </ComboBox.ItemTemplate>
+            </ComboBox>
+            <Button x:Name="Add" Style="{StaticResource PillButton}" Height="29" Tag="&#xE710;" Content="Show"
+                    Margin="8,0,0,0" Click="Add_Click" />
+        </DockPanel>
+    </StackPanel>
+</UserControl>

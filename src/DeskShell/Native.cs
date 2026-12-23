@@ -65,6 +65,14 @@ internal static class Native
         SetWindowLongPtr(hwnd, GWL_EXSTYLE, new IntPtr(style | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW));
     }
 
+    /// <summary>Temporarily let a non-activating surface accept keyboard input.</summary>
+    public static void AllowActivation(IntPtr hwnd)
+    {
+        var style = GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64();
+        if ((style & WS_EX_NOACTIVATE) != 0)
+            SetWindowLongPtr(hwnd, GWL_EXSTYLE, new IntPtr(style & ~WS_EX_NOACTIVATE));
+    }
+
     [DllImport("user32.dll")]
     public static extern uint GetDoubleClickTime();
 

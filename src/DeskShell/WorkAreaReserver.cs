@@ -39,11 +39,13 @@ internal sealed class WorkAreaReserver : IDisposable
         _targets = screens.Select(s =>
         {
             var scale = WindowManagement.WmNative.ScaleFor(s.Screen.HMonitor);
-            return (s.Screen, (int)Math.Round(s.TopDip * scale), (int)Math.Round(s.BottomDip * scale));
+            return (s.Screen, ToPhysicalPixels(s.TopDip, scale), ToPhysicalPixels(s.BottomDip, scale));
         }).ToList();
         _active = true;
         Apply();
     }
+
+    internal static int ToPhysicalPixels(double dips, double scale) => (int)Math.Round(dips * scale);
 
     /// <summary>Gives the whole screen back to windows.</summary>
     public void Release()
@@ -77,9 +79,12 @@ internal sealed class WorkAreaReserver : IDisposable
     /// <summary>Full monitor minus our strips (Explorer's hidden taskbar sits inside the bottom one).</summary>
     static RECT Desired(AppBarScreen screen, int top, int bottom)
     {
-        var b = screen.Bounds;
-        return new RECT { Left = b.Left, Top = b.Top + top, Right = b.Right, Bottom = b.Bottom - bottom };
+        var b = InsetBounds(screen.Bounds, top, bottom);
+        return new RECT { Left = b.Left, Top = b.Top, Right = b.Right, Bottom = b.Bottom };
     }
+
+    internal static System.Drawing.Rectangle InsetBounds(System.Drawing.Rectangle screen, int top, int bottom) =>
+        System.Drawing.Rectangle.FromLTRB(screen.Left, screen.Top + top, screen.Right, screen.Bottom - bottom);
 
     static bool Matches(IntPtr monitor, RECT desired)
     {

@@ -24,11 +24,11 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bg" Property="Background" Value="#22FFFFFF" />
+                                <Setter TargetName="Bg" Property="Background" Value="{DynamicResource TileHoverBrush}" />
                                 <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Bg" Property="Background" Value="#14FFFFFF" />
+                                <Setter TargetName="Bg" Property="Background" Value="{DynamicResource TilePressedBrush}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -65,7 +65,7 @@
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bg" Property="Background" Value="#22FFFFFF" />
+                                <Setter TargetName="Bg" Property="Background" Value="{DynamicResource TileHoverBrush}" />
                             </Trigger>
                             <DataTrigger Binding="{Binding State}" Value="Active">
                                 <Setter TargetName="Dot" Property="Visibility" Value="Visible" />
@@ -84,7 +84,7 @@
                                 <Setter TargetName="Img" Property="Opacity" Value="0.55" />
                             </DataTrigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Bg" Property="Background" Value="#14FFFFFF" />
+                                <Setter TargetName="Bg" Property="Background" Value="{DynamicResource TilePressedBrush}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -114,7 +114,7 @@
                                 <Setter TargetName="Fallback" Property="Visibility" Value="Visible" />
                             </DataTrigger>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bg" Property="Background" Value="#22FFFFFF" />
+                                <Setter TargetName="Bg" Property="Background" Value="{DynamicResource TileHoverBrush}" />
                             </Trigger>
                             <DataTrigger Binding="{Binding IsRunning}" Value="True">
                                 <Setter TargetName="Dot" Property="Visibility" Value="Visible" />
@@ -123,7 +123,7 @@
                                 <Setter TargetName="Dot" Property="Fill" Value="{DynamicResource AccentBrush}" />
                             </DataTrigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Bg" Property="Background" Value="#14FFFFFF" />
+                                <Setter TargetName="Bg" Property="Background" Value="{DynamicResource TilePressedBrush}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>

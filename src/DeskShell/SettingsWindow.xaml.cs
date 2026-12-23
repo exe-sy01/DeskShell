@@ -1,10 +1,12 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
-using System.Windows.Interop;
 using System.Windows.Media;
+using DeskShell.Notch;
+using DeskShell.Services;
 using DeskShell.WindowManagement;
 
 namespace DeskShell;
@@ -17,13 +19,32 @@ public partial class SettingsWindow : Window
     public SettingsWindow()
     {
         InitializeComponent();
-        SourceInitialized += (_, _) =>
-        {
-            // Title bar follows Windows' light/dark mode, like the rest of the window.
-            var on = ThemeManager.IsDark ? 1 : 0;
-            WmNative.DwmSetWindowAttribute(new WindowInteropHelper(this).Handle, 20, ref on, sizeof(int));
-        };
+        ThemeManager.FollowFrame(this);
         Load();
+        AppearanceNav.IsChecked = true;
+        DockPins.Items.CollectionChanged += DockPinsChanged;
+        App.Instance.NotchTabsChanged += LiveNotchTabsChanged;
+        Closed += (_, _) =>
+        {
+            DockPins.Items.CollectionChanged -= DockPinsChanged;
+            App.Instance.NotchTabsChanged -= LiveNotchTabsChanged;
+        };
+    }
+
+    internal void ShowDockPage() => DockNav.IsChecked = true;
+
+    internal void ShowBars() => BarsNav.IsChecked = true;
+
+    void Navigate(object sender, RoutedEventArgs e)
+    {
+        AppearancePage.Visibility = sender == AppearanceNav ? Visibility.Visible : Visibility.Collapsed;
+        BarsPage.Visibility = sender == BarsNav ? Visibility.Visible : Visibility.Collapsed;
+        ClockPage.Visibility = sender == ClockNav ? Visibility.Visible : Visibility.Collapsed;
+        DockPage.Visibility = sender == DockNav ? Visibility.Visible : Visibility.Collapsed;
+        ExplorerPage.Visibility = sender == ExplorerNav ? Visibility.Visible : Visibility.Collapsed;
+        WindowsPage.Visibility = sender == WindowsNav ? Visibility.Visible : Visibility.Collapsed;
+        GeneralPage.Visibility = sender == GeneralNav ? Visibility.Visible : Visibility.Collapsed;
+        PageScroll.ScrollToTop();
     }
 
     void Load()
@@ -40,6 +61,8 @@ public partial class SettingsWindow : Window
         FileSearch.IsChecked = _draft.FileSearch;
         SageOn.IsChecked = _draft.Sage;
         SearchHotkey.Text = _draft.SearchHotkey;
+        WorkflowHotkey.Text = _draft.WorkflowHotkey;
+        RadialHotkey.Text = _draft.RadialHotkey;
         IslandAppsButton.IsChecked = _draft.Island.AppsButton;
         IslandDiscordMessages.IsChecked = _draft.Island.DiscordMessages;
         QuitHotkey.Text = _draft.QuitHotkey;
@@ -54,7 +77,20 @@ public partial class SettingsWindow : Window
         ShowWindowsTaskbar.IsChecked = _draft.ShowWindowsTaskbar;
         ShowDock.IsChecked = _draft.ShowDock;
         DockOnAllMonitors.IsChecked = _draft.DockOnAllMonitors;
-        DockHeight.Text = _draft.DockHeight.ToString(CultureInfo.InvariantCulture);
+        DockHeight.Value = _draft.DockHeight;
+        DockVisibility.SelectedIndex = _draft.DockStyle.AutoHide ? 2 : _draft.DockStyle.HideWhenMaximised ? 1 : 0;
+        DockRevealZone.SelectedValue = _draft.DockStyle.RevealZone;
+        if (DockRevealZone.SelectedIndex < 0) DockRevealZone.SelectedIndex = 0;
+        DockTitles.IsChecked = _draft.DockStyle.WindowTitles;
+        DockSystem.IsChecked = _draft.DockStyle.ShowSystem;
+        SeparateSystem.IsChecked = _draft.DockStyle.SeparateSystem;
+        ClockDate.IsChecked = _draft.DockStyle.ShowDate;
+        ClockSeconds.IsChecked = _draft.DockStyle.ClockSeconds;
+        ExplorerSidebar.IsChecked = _draft.ExplorerStyle.Sidebar;
+        ExplorerCommands.IsChecked = _draft.ExplorerStyle.CommandBar;
+        ExplorerStatus.IsChecked = _draft.ExplorerStyle.StatusBar;
+        ExplorerRowHeight.Value = _draft.ExplorerStyle.RowHeight;
+        ExplorerTileWidth.Value = _draft.ExplorerStyle.TileWidth;
         WeatherCity.Text = _draft.WeatherCity;
         UpdateRepo.Text = _draft.UpdateRepo;
         ShowInstallState();
@@ -68,10 +104,58 @@ public partial class SettingsWindow : Window
         BuildMonitorLayouts();
         BuildRules();
         BuildTheme();
+        BuildBarEditors();
+        InitClockEditor();
         ShowClaudeState();
-        // Closing without saving puts the saved theme back.
-        Closed += (_, _) => { if (!_themeSaved) ThemeManager.Refresh(); };
     }
+
+    static readonly BarOrderEditor.Item[] SystemChoices =
+    [
+        new("tray", "Tray apps"), new("network", "Network"), new("volume", "Volume"), new("battery", "Battery"),
+        new("notifications", "Notifications"), new("clock", "Clock and calendar"), new("desktop", "Show desktop"),
+        new("bluetooth", "Bluetooth settings"), new("settings", "Dock settings")
+    ];
+    static readonly BarOrderEditor.Item[] NotchChoices = NotchPage.All
+        .Where(tab => tab.Id != "call").Select(tab => new BarOrderEditor.Item(tab.Id, tab.Title)).ToArray();
+    static readonly BarOrderEditor.Item[] IslandChoices = IslandWindow.PageNames
+        .Where(page => page.Key != "call").Select(page => new BarOrderEditor.Item(page.Key, page.Value)).ToArray();
+
+    static IEnumerable<BarOrderEditor.Item> Rows(IEnumerable<string> order, BarOrderEditor.Item[] choices) =>
+        order.Distinct().Select(id => choices.FirstOrDefault(choice => Equals(choice.Key, id))).OfType<BarOrderEditor.Item>();
+
+    void BuildBarEditors()
+    {
+        NotchOrder.Configure("Notch tabs", "Drag or use the arrows. Home stays first.", NotchRows(_draft.Notch.Tabs), NotchChoices, fixedCount: 1);
+        BuildIslandOrder();
+        SystemOrder.Configure("Button order", "Drag to reorder. Hide a button or add one from the list below.",
+            Rows(_draft.DockControls, SystemChoices).DefaultIfEmpty(SystemChoices[0]), SystemChoices);
+        DockOrder.Configure("Dock pins", "Reorder pinned items in the dock and the island’s Programs page.", DockRows(DockPins.Items));
+    }
+
+    static IEnumerable<BarOrderEditor.Item> NotchRows(IEnumerable<string> tabs) =>
+        Rows(tabs.Prepend("home"), NotchChoices);
+
+    void Widgets_Click(object sender, RoutedEventArgs e) => App.Instance.ShowWidgets();
+    void Radial_Click(object sender, RoutedEventArgs e) => App.Instance.ToggleRadial();
+
+    void BuildIslandOrder()
+    {
+        var pages = Rows(_draft.Island.Pages, IslandChoices).DefaultIfEmpty(IslandChoices.First(item => Equals(item.Key, "windows")));
+        IslandOrder.Configure("Classic island pages", "Choose what appears as you cycle through the island.", pages, IslandChoices);
+    }
+
+    static IEnumerable<BarOrderEditor.Item> DockRows(IEnumerable<DockPinItem> pins) =>
+        pins.Select(pin => new BarOrderEditor.Item(pin, pin.Name));
+
+    void LiveNotchTabsChanged()
+    {
+        if (!NotchOrder.IsEdited) NotchOrder.SetItems(NotchRows(App.Settings.Notch.Tabs));
+    }
+
+    void DockPinsChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e) =>
+        DockOrder.SetItems(DockRows(DockOrder.IsEdited
+            ? DockOrder.Keys.Cast<DockPinItem>().Where(DockPins.Items.Contains).Concat(DockPins.Items).Distinct().ToArray()
+            : DockPins.Items));
 
     // ---------- Claude Code ----------
 
@@ -108,38 +192,42 @@ public partial class SettingsWindow : Window
 
     // ---------- theme ----------
 
-    bool _themeSaved;
-    readonly Dictionary<string, (Border Swatch, TextBox Hex)> _themeRows = new();
+    bool _themeEdited;
+    readonly Dictionary<string, (Border Swatch, TextBox Hex, string Label)> _themeRows = new();
     bool _fillingTheme;
 
     void BuildTheme()
     {
         ThemePresets.Children.Clear();
-        var chips = new List<ToggleButton>();
         foreach (var (key, label) in ThemeManager.PresetNames)
         {
-            var chip = new ToggleButton { Style = (Style)FindResource("ChipButton"), Content = label, IsChecked = _draft.Theme.Preset == key, Margin = new Thickness(0, 0, 6, 6) };
-            // Checked (not Click), so keyboard and screen readers pick presets too.
+            var palette = ThemeManager.Resolve(new ThemeSettings { Preset = key });
+            var sample = new StackPanel { Orientation = Orientation.Horizontal };
+            foreach (var colour in new[] { palette.Background, palette.Raised, palette.Accent })
+                sample.Children.Add(new Border { Width = 11, Height = 12, CornerRadius = new CornerRadius(3), Background = new SolidColorBrush(colour), Margin = new Thickness(0, 0, 2, 0) });
+            sample.Children.Add(new TextBlock { Text = label, Margin = new Thickness(5, 0, 0, 0) });
+            var chip = new RadioButton
+            {
+                Style = (Style)FindResource("ChipButton"), Content = sample, GroupName = "ThemePresets",
+                IsChecked = _draft.Theme.Preset == key, Margin = new Thickness(0, 0, 7, 7)
+            };
+            AutomationProperties.SetName(chip, label);
             chip.Checked += (_, _) =>
             {
                 if (_draft.Theme.Preset == key) return;
                 _draft.Theme.Preset = key;
-                foreach (var other in chips) if (other != chip) other.IsChecked = false;
                 ShowThemeColours();
                 PreviewTheme();
             };
-            chip.Unchecked += (_, _) => { if (_draft.Theme.Preset == key) chip.IsChecked = true; }; // one is always picked
-            chips.Add(chip);
             ThemePresets.Children.Add(chip);
         }
-        ThemeWindowsAccent.IsChecked = _draft.Theme.WindowsAccent;
 
         ThemeColours.Children.Clear();
         _themeRows.Clear();
         foreach (var (role, label) in ThemeManager.Roles)
         {
             var grid = new Grid { Margin = new Thickness(0, 3, 0, 3) };
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(220) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition());
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(40) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(130) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -149,15 +237,19 @@ public partial class SettingsWindow : Window
             var hex = new TextBox { Style = (Style)FindResource("Field"), ToolTip = "#RRGGBB, or #AARRGGBB for see-through" };
             var reset = new Button { Style = (Style)FindResource("GhostButton"), ToolTip = "Back to the preset's colour", Margin = new Thickness(6, 0, 0, 0),
                 Content = new TextBlock { Text = "", Style = (Style)FindResource("Icon"), FontSize = 12 } };
-            Grid.SetColumn(swatch, 1);
+            var picker = new Button { Content = swatch, Style = (Style)FindResource("GhostButton"), ToolTip = $"Pick {label.ToLowerInvariant()} colour" };
+            AutomationProperties.SetName(picker, (string)picker.ToolTip);
+            AutomationProperties.SetLabeledBy(hex, name);
+            AutomationProperties.SetName(reset, $"Reset {label.ToLowerInvariant()} colour");
+            Grid.SetColumn(picker, 1);
             Grid.SetColumn(hex, 2);
             Grid.SetColumn(reset, 3);
             grid.Children.Add(name);
-            grid.Children.Add(swatch);
+            grid.Children.Add(picker);
             grid.Children.Add(hex);
             grid.Children.Add(reset);
             ThemeColours.Children.Add(grid);
-            _themeRows[role] = (swatch, hex);
+            _themeRows[role] = (swatch, hex, label);
 
             var r = role;
             hex.TextChanged += (_, _) =>
@@ -166,6 +258,7 @@ public partial class SettingsWindow : Window
                 _draft.Theme.Colors[r] = ThemeManager.ToHex(colour);
                 if (r == "accent") ThemeWindowsAccent.IsChecked = _draft.Theme.WindowsAccent = false;
                 swatch.Background = new SolidColorBrush(colour);
+                hex.FontWeight = FontWeights.SemiBold;
                 PreviewTheme();
             };
             reset.Click += (_, _) =>
@@ -174,23 +267,21 @@ public partial class SettingsWindow : Window
                 ShowThemeColours();
                 PreviewTheme();
             };
-            swatch.MouseLeftButtonUp += (_, _) => PickColour(swatch, hex);
+            picker.Click += (_, _) => PickColour(picker, hex);
         }
         ShowThemeColours();
+        DrawThemePreview();
     }
 
     /// <summary>Each colour box shows your own colour, or the preset's.</summary>
     void ShowThemeColours()
     {
         _fillingTheme = true;
+        ThemeWindowsAccent.IsChecked = ThemeManager.UsesWindowsAccent(_draft.Theme);
         var p = ThemeManager.Resolve(_draft.Theme);
-        foreach (var (role, (swatch, hex)) in _themeRows)
+        foreach (var (role, (swatch, hex, _)) in _themeRows)
         {
-            var colour = role switch
-            {
-                "background" => p.Background, "card" => p.Card, "raised" => p.Raised, "edge" => p.Edge,
-                "text" => p.Text, "textDim" => p.TextDim, _ => p.Accent
-            };
+            var colour = p.Colour(role);
             hex.Text = ThemeManager.ToHex(colour);
             hex.FontWeight = _draft.Theme.Colors.ContainsKey(role) ? FontWeights.SemiBold : FontWeights.Normal;
             swatch.Background = new SolidColorBrush(colour);
@@ -200,14 +291,30 @@ public partial class SettingsWindow : Window
 
     void PreviewTheme()
     {
-        _themeSaved = false;
-        ThemeManager.Preview(_draft.Theme);
+        _themeEdited = true;
+        DrawThemePreview();
+    }
+
+    void DrawThemePreview()
+    {
+        var theme = _draft.Theme;
+        var p = ThemeManager.Resolve(theme);
+        ThemeManager.Preview(PalettePreview.Resources, p);
+        PreviewTitle.Text = ThemeManager.PresetNames.FirstOrDefault(preset => preset.Key == theme.Preset).Label ?? "Custom palette";
+        var surface = ThemePalette.Over(p.Card, p.Background);
+        var lowContrast = new[] { ("Text", p.Text), ("Quiet text", p.TextDim) }
+            .Where(entry => ThemePalette.Contrast(ThemePalette.Over(entry.Item2, surface), surface) < 4.5 ||
+                            ThemePalette.Contrast(ThemePalette.Over(entry.Item2, p.Background), p.Background) < 4.5)
+            .Select(entry => entry.Item1).ToArray();
+        ThemeContrast.Text = $"{string.Join(" and ", lowContrast)} may be hard to read with these surface colours.";
+        ThemeContrast.Visibility = lowContrast.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
     void ThemeWindowsAccent_Click(object sender, RoutedEventArgs e)
     {
         _draft.Theme.WindowsAccent = ThemeWindowsAccent.IsChecked == true;
-        if (_draft.Theme.WindowsAccent) _draft.Theme.Colors.Remove("accent");
+        if (!_draft.Theme.WindowsAccent && ThemeManager.UsesWindowsAccent(_draft.Theme))
+            _draft.Theme.Colors["accent"] = ThemeManager.ToHex(ThemeManager.Preset(_draft.Theme.Preset).Accent);
         ShowThemeColours();
         PreviewTheme();
     }
@@ -220,7 +327,7 @@ public partial class SettingsWindow : Window
     }
 
     /// <summary>A small palette under the swatch: greys and a range of hues in four shades.</summary>
-    void PickColour(Border swatch, TextBox hex)
+    void PickColour(Button swatch, TextBox hex)
     {
         var grid = new UniformGrid { Columns = 10 };
         var colours = new List<Color>();
@@ -231,19 +338,23 @@ public partial class SettingsWindow : Window
         var popup = new Popup { PlacementTarget = swatch, Placement = PlacementMode.Bottom, StaysOpen = false, AllowsTransparency = true };
         foreach (var c in colours)
         {
-            var dot = new Border { Width = 22, Height = 22, CornerRadius = new CornerRadius(11), Margin = new Thickness(3), Background = new SolidColorBrush(c), Cursor = System.Windows.Input.Cursors.Hand };
-            dot.MouseLeftButtonUp += (_, _) =>
+            var dot = new Border { Width = 19, Height = 19, CornerRadius = new CornerRadius(10), Background = new SolidColorBrush(c) };
+            var button = new Button { Style = (Style)FindResource("GhostButton"), Content = dot, Width = 27, Height = 27, ToolTip = ThemeManager.ToHex(c) };
+            AutomationProperties.SetName(button, (string)button.ToolTip);
+            button.Click += (_, _) =>
             {
                 hex.Text = ThemeManager.ToHex(c);
                 popup.IsOpen = false;
+                swatch.Focus();
             };
-            grid.Children.Add(dot);
+            grid.Children.Add(button);
         }
         var box = new Border { Padding = new Thickness(8), CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1), Child = grid, Margin = new Thickness(0, 6, 0, 0) };
         box.SetResourceReference(Border.BackgroundProperty, "CardBrush");
         box.SetResourceReference(Border.BorderBrushProperty, "EdgeBrush");
         popup.Child = box;
         popup.IsOpen = true;
+        ((Button)grid.Children[0]).Focus();
     }
 
     static Color FromHsl(double h, double s, double l)
@@ -307,15 +418,18 @@ public partial class SettingsWindow : Window
         Rules.Children.Clear();
         foreach (var rule in _draft.AppRules) Rules.Children.Add(RuleRow(rule));
         if (_draft.AppRules.Count == 0)
-            Rules.Children.Add(new TextBlock { Text = "No rules yet.", Foreground = (Brush)FindResource("TextDimBrush"), Margin = new Thickness(0, 0, 0, 4) });
+        {
+            var empty = new TextBlock { Text = "No rules yet.", Margin = new Thickness(0, 0, 0, 4) };
+            empty.SetResourceReference(TextBlock.ForegroundProperty, "TextDimBrush");
+            Rules.Children.Add(empty);
+        }
     }
 
     UIElement RuleRow(AppRule rule)
     {
         var grid = new Grid { Margin = new Thickness(0, 4, 0, 4) };
-        double[] widths = [130, 130, 60, 60, 0, 0, 40];
-        foreach (var w in widths)
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = w == 0 ? GridLength.Auto : new GridLength(w) });
+        GridLength[] widths = [new(1, GridUnitType.Star), new(1, GridUnitType.Star), new(52), new(52), GridLength.Auto, GridLength.Auto, new(40)];
+        foreach (var width in widths) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
 
         TextBox Field(string text, string tip, Action<string> set, int col)
         {
@@ -365,20 +479,27 @@ public partial class SettingsWindow : Window
 
     // ---------- buttons ----------
 
+    internal void ReadLayouts(Settings draft)
+    {
+        draft.ShowDock = ShowDock.IsChecked == true;
+        draft.DockOnAllMonitors = DockOnAllMonitors.IsChecked == true;
+        draft.DockHeight = DockHeight.Value;
+        draft.DockStyle = new DockLayout(ShowSystem: DockSystem.IsChecked == true, SeparateSystem: SeparateSystem.IsChecked == true,
+            WindowTitles: DockTitles.IsChecked == true, ShowDate: ClockDate.IsChecked == true, ClockSeconds: ClockSeconds.IsChecked == true,
+            HideWhenMaximised: DockVisibility.SelectedIndex == 1, AutoHide: DockVisibility.SelectedIndex == 2,
+            RevealZone: DockRevealZone.SelectedValue as string ?? "edge");
+        draft.DockControls = SaveOrder(SystemOrder, draft.DockControls, SystemChoices);
+        draft.ExplorerStyle = new ExplorerLayout(ExplorerSidebar.IsChecked == true, ExplorerCommands.IsChecked == true,
+            ExplorerStatus.IsChecked == true, (int)ExplorerRowHeight.Value, (int)ExplorerTileWidth.Value);
+    }
+
     void Save_Click(object sender, RoutedEventArgs e)
     {
         var problems = new List<string>();
 
-        string Hotkey(TextBox box, string name)
-        {
-            var text = box.Text.Trim();
-            if (!Settings.TryParseHotkey(text, out _, out _)) problems.Add($"{name} hotkey isn't valid");
-            return text;
-        }
-
-        _draft.ShellHotkey = Hotkey(ShellHotkey, "Shell");
-        _draft.OverviewHotkey = Hotkey(OverviewHotkey, "Show-all-windows");
-        _draft.AppDrawerHotkey = Hotkey(AppDrawerHotkey, "App-drawer");
+        _draft.ShellHotkey = ShellHotkey.Text.Trim();
+        _draft.OverviewHotkey = OverviewHotkey.Text.Trim();
+        _draft.AppDrawerHotkey = AppDrawerHotkey.Text.Trim();
         _draft.WinKeyOpensDrawer = WinKeyOpensDrawer.IsChecked == true;
         _draft.UseDeskShellTaskManager = UseDeskShellTaskManager.IsChecked == true;
         _draft.UseDeskShellFiles = UseDeskShellFiles.IsChecked == true;
@@ -386,29 +507,26 @@ public partial class SettingsWindow : Window
         _draft.OpenAllFoldersInDeskShell = OpenAllFoldersInDeskShell.IsChecked == true;
         _draft.FileSearch = FileSearch.IsChecked == true;
         _draft.Sage = SageOn.IsChecked == true;
-        _draft.SearchHotkey = SearchHotkey.Text.Trim().Length == 0 ? "" : Hotkey(SearchHotkey, "Search-files");
+        _draft.SearchHotkey = SearchHotkey.Text.Trim();
+        _draft.WorkflowHotkey = WorkflowHotkey.Text.Trim();
+        _draft.RadialHotkey = RadialHotkey.Text.Trim();
         _draft.Island.AppsButton = IslandAppsButton.IsChecked == true;
         _draft.Island.DiscordMessages = IslandDiscordMessages.IsChecked == true;
-        _draft.QuitHotkey = Hotkey(QuitHotkey, "Quit");
+        _draft.QuitHotkey = QuitHotkey.Text.Trim();
         _draft.StartWithWindows = StartWithWindows.IsChecked == true;
         _draft.GameMode = GameModeOn.IsChecked == true;
         _draft.GameModeDoNotDisturb = GameModeDnd.IsChecked == true;
         _draft.ShowIsland = ShowIsland.IsChecked == true;
         _draft.IslandLook = UseNotch.IsChecked == true ? "notch" : "pill";
-        _draft.Notch.HideWindowsBanners = HideWindowsBanners.IsChecked == true;
-        _draft.Notch.SongPopups = SongPopups.IsChecked == true;
         _draft.IslandOnAllMonitors = IslandOnAllMonitors.IsChecked == true;
         _draft.IslandReserveSpace = IslandReserveSpace.IsChecked == true;
         _draft.ShowWindowsTaskbar = ShowWindowsTaskbar.IsChecked == true;
-        _draft.ShowDock = ShowDock.IsChecked == true;
-        _draft.DockOnAllMonitors = DockOnAllMonitors.IsChecked == true;
-        if (double.TryParse(DockHeight.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var h) && h is >= 40 and <= 120)
-            _draft.DockHeight = h;
-        else problems.Add("dock space must be 40–120");
+        ReadLayouts(_draft);
         _draft.WeatherCity = WeatherCity.Text.Trim();
         _draft.UpdateRepo = UpdateRepo.Text.Trim();
         _draft.Fahrenheit = Fahrenheit.IsChecked == true;
         _draft.CustomAltTab = CustomAltTab.IsChecked == true;
+        if (_draft.ShortcutProblem() is { } problem) problems.Add(problem);
         _draft.RestoreWindowPositions = RestoreWindowPositions.IsChecked == true;
         _draft.ActiveWindowBorder = ActiveWindowBorder.IsChecked == true;
         try
@@ -424,6 +542,11 @@ public partial class SettingsWindow : Window
         if (int.TryParse(ZoneGap.Text, out var gap) && gap is >= 0 and <= 64) _draft.ZoneGap = gap;
         else problems.Add("gap must be 0–64");
         _draft.AppRules.RemoveAll(r => string.IsNullOrWhiteSpace(r.App));
+        foreach (var (_, hex, label) in _themeRows.Values)
+            if (!ThemeManager.TryParse(hex.Text, out _)) problems.Add($"{label} needs a valid colour");
+
+        if (FaceColour.Text != _draft.Notch.GlowColor && !ThemeManager.TryParse(FaceColour.Text, out _))
+            problems.Add("use a valid glow colour such as #8B5CF6");
 
         if (problems.Count > 0)
         {
@@ -431,15 +554,49 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        // Tiles and pins are edited in the shell itself; keep whatever they are now.
-        _draft.Tiles = App.Settings.Tiles;
-        _draft.PinnedApps = App.Settings.PinnedApps;
-        _draft.DockPins = App.Settings.DockPins;
-        _draft.RecentApps = App.Settings.RecentApps;
-        App.Instance.ApplySettings(_draft.Clone());
-        _themeSaved = true;
-        Status.Text = "Saved";
+        var live = App.Settings;
+        var runtime = live.Clone();
+        var updated = _draft.Clone();
+        if (!_themeEdited) updated.Theme = runtime.Theme;
+        updated.Tiles = live.Tiles;
+        updated.KnownTiles = live.KnownTiles;
+        updated.PinnedApps = live.PinnedApps;
+        updated.DockPins = DockOrder.Keys.Cast<DockPinItem>().Select(item => item.Pin).ToList();
+        updated.RecentApps = live.RecentApps;
+        updated.IslandPage = live.IslandPage;
+        updated.Notch = runtime.Notch;
+        ReadClockSettings(updated.Notch);
+        updated.Notch.HideWindowsBanners = HideWindowsBanners.IsChecked == true;
+        updated.Notch.SongPopups = SongPopups.IsChecked == true;
+        if (NotchOrder.IsEdited) updated.Notch.Tabs = SaveOrder(NotchOrder, live.Notch.Tabs, NotchChoices);
+        updated.Island.Pages = IslandOrder.IsEdited ? SaveOrder(IslandOrder, live.Island.Pages, IslandChoices) : live.Island.Pages;
+
+        if (!App.Instance.ApplySettings(updated))
+        {
+            Status.Text = "Couldn’t write settings.json.";
+            return;
+        }
+
+        if (!_themeEdited)
+        {
+            _draft.Theme = updated.Clone().Theme;
+            BuildTheme();
+        }
+        _themeEdited = false;
+        _draft.Notch = updated.Clone().Notch;
+        LoadClockSettings();
+        NotchOrder.MarkSaved();
+        LiveNotchTabsChanged();
+        IslandOrder.MarkSaved();
+        DockOrder.MarkSaved();
+        SystemOrder.MarkSaved();
+        Status.Text = !_draft.ShowWindowsTaskbar && App.Instance.WindowsTaskbarVisible
+            ? "Saved. The Windows taskbar is visible because the watchdog is unavailable."
+            : "Saved";
     }
+
+    static List<string> SaveOrder(BarOrderEditor editor, IEnumerable<string> current, BarOrderEditor.Item[] choices) =>
+        editor.Keys.Cast<string>().Concat(current.Where(id => id != "call" && !choices.Any(choice => Equals(choice.Key, id)))).Distinct().ToList();
 
     void Close_Click(object sender, RoutedEventArgs e) => Close();
 
@@ -462,8 +619,11 @@ public partial class SettingsWindow : Window
         _draft.Island = live.Clone().Island;
         _draft.IslandOnAllMonitors = live.IslandOnAllMonitors;
         _draft.IslandReserveSpace = live.IslandReserveSpace;
+        IslandAppsButton.IsChecked = live.Island.AppsButton;
+        IslandDiscordMessages.IsChecked = live.Island.DiscordMessages;
         IslandOnAllMonitors.IsChecked = live.IslandOnAllMonitors;
         IslandReserveSpace.IsChecked = live.IslandReserveSpace;
+        BuildIslandOrder();
         IslandImportStatus.Text = "Applied";
     }
 
@@ -485,12 +645,11 @@ public partial class SettingsWindow : Window
     async void CheckUpdates_Click(object sender, RoutedEventArgs e)
     {
         // Checks the repo typed here, even before Save.
-        var saved = App.Settings.UpdateRepo;
-        App.Settings.UpdateRepo = UpdateRepo.Text.Trim();
         UpdateStatus.Text = "Checking…";
-        UpdateStatus.Text = await Services.UpdateService.CheckAsync();
-        App.Settings.UpdateRepo = saved;
-        if (Services.UpdateService.Available != null) UpdateStatus.Text += ". Open the shell to install it.";
+        UpdateStatus.Text = await UpdateService.CheckAsync(UpdateRepo.Text);
+        if (UpdateService.Available is { } update &&
+            string.Equals(update.Repository, UpdateRepo.Text.Trim().Trim('/'), StringComparison.OrdinalIgnoreCase))
+            UpdateStatus.Text += ". Open the shell to install it.";
     }
 
     void ResetTiles_Click(object sender, RoutedEventArgs e)

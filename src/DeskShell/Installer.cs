@@ -128,17 +128,24 @@ public static class Installer
             Log.Error("Island settings not applied: DeskShell didn't quit");
             return;
         }
-        var settings = Settings.Load();
+        Settings settings;
+        try { settings = Settings.Load(); }
+        catch (Exception ex)
+        {
+            Log.Error("Could not read settings for island import", ex);
+            Message($"Your settings couldn't be read. Island settings were not applied.\n\n{ex.Message}", MessageBoxImage.Error);
+            return;
+        }
         var problem = IslandWorkshop.Apply(File.ReadAllText(path), settings);
         if (problem != null)
         {
             Log.Error("Island settings not applied: " + problem);
         }
-        else
+        else if (settings.TrySave())
         {
-            settings.Save();
             Log.Info("Applied island settings from " + path);
         }
+        else Message("Could not save island settings.", MessageBoxImage.Error);
         if (wasRunning)
             Process.Start(new ProcessStartInfo(IsInstalled ? InstalledExe : Environment.ProcessPath!) { UseShellExecute = true });
     }

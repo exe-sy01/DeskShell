@@ -43,7 +43,11 @@ abstract class NotchPage(NotchContext context)
 
     protected TextBox Typing(TextBox box)
     {
-        box.PreviewMouseLeftButtonDown += (_, _) => Context.Activate();
+        box.PreviewMouseLeftButtonDown += (_, _) =>
+        {
+            Context.Activate();
+            if (!box.IsKeyboardFocused) box.Focus();
+        };
         box.GotKeyboardFocus += (_, _) => Context.Activate();
         return box;
     }
@@ -51,7 +55,7 @@ abstract class NotchPage(NotchContext context)
     public static readonly (string Id, string Title, string Glyph)[] All =
     [
         ("home", "Home", ""), ("notifications", "Notifications", ""), ("tray", "Background apps", ""),("voicemeeter", "Voicemeeter", ""), ("claude", "Claude", ""), ("sage", "Sage", ""), ("call", "Voice call",""), ("windows", "Windows", ""), ("system", "System", ""), ("clipboard", "Clipboard", ""), ("notes", "Notes", ""),
-        ("focus", "Focus", ""), ("files", "Files", ""), ("apps", "Apps", ""), ("weather", "Weather", ""),
+        ("tandem", "Tandem workflow", "\uE8FD"), ("focus", "Focus", ""), ("files", "Files", ""), ("apps", "Apps", ""), ("weather", "Weather", ""),
         ("media", "Music", ""), ("screentime", "Screen time", "")
     ];
 
@@ -61,6 +65,7 @@ abstract class NotchPage(NotchContext context)
         "tray" => new TrayPage(c),
         "voicemeeter" => new VoicemeeterPage(c),
         "claude" => new ClaudePage(c),
+        "tandem" => new TandemPage(c),
         "sage" => new SagePage(c),
         "call" => new CallPage(c),
         "windows" => new WindowsPage(c),
@@ -1007,8 +1012,9 @@ sealed class AppsPage(NotchContext c) : NotchPage(c)
 
     protected override UIElement Build()
     {
-        var fieldHost = UI.Field("Search apps…", out var field);
+        var field = new TextBox { Tag = "Search apps…", Style = (Style)Application.Current.FindResource("SearchBox") };
         _search = Typing(field);
+        System.Windows.Automation.AutomationProperties.SetName(field, "Search apps");
         field.TextChanged += (_, _) => Fill();
         field.KeyDown += (_, e) =>
         {
@@ -1021,7 +1027,7 @@ sealed class AppsPage(NotchContext c) : NotchPage(c)
         var top = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
         DockPanel.SetDock(all, Dock.Right);
         top.Children.Add(all);
-        top.Children.Add(fieldHost);
+        top.Children.Add(field);
         var page = new DockPanel();
         DockPanel.SetDock(top, Dock.Top);
         page.Children.Add(top);
@@ -1029,10 +1035,12 @@ sealed class AppsPage(NotchContext c) : NotchPage(c)
         return page;
     }
 
+    public void FocusSearch() => _search?.Focus();
+
     public override void Refresh()
     {
-        if (_search != null) _search.Text = "";
-        Fill();
+        if (_search is { Text.Length: > 0 }) _search.Clear(); // TextChanged fills the grid
+        else Fill();
     }
 
     void Fill()

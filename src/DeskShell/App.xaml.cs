@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Threading;
 using DeskShell.Services;
+using DeskShell.Desktop;
 using DeskShell.WindowManagement;
 using ManagedShell;
 using ManagedShell.AppBar;
@@ -26,6 +27,10 @@ public partial class App : Application
     AppIndex? _apps;
     AppDrawerWindow? _drawer;
     TaskManagerWindow? _taskManager;
+    WorkflowWindow? _workflowWindow;
+    DesktopWidgets? _widgets;
+    WidgetLibraryWindow? _widgetLibrary;
+    RadialMenu? _radial;
 
     /// <summary>Now playing, shared by the island and the shell.</summary>
     public MediaService Media { get; } = new();
@@ -43,27 +48,28 @@ public partial class App : Application
     SystemWatcher? _watcher;
     DispatcherTimer? _trimTimer;
     bool _quitting;
+    bool _layoutChanging;
 
     /// <summary>Which monitors a fullscreen or borderless window covers; the docks hide there.</summary>
     public static FullscreenWatcher? Fullscreen { get; private set; }
 
     public bool IsShellOpen => _shellWindow?.IsOpen == true;
+    internal bool WindowsTaskbarVisible => _hider?.IsHiding != true;
 
     protected override void OnStartup(StartupEventArgs e)
     {
         _singleInstance = new Mutex(true, "DeskShell.SingleInstance", out var isFirst);
         if (!isFirst)
         {
+            var saved = Settings.ReadOnly();
+            if (e.Args.Contains("--setup") || saved?.SetupCompleted != true)
+                MessageBox.Show($"DeskShell is already running. Finish any open setup, or quit the running copy ({saved?.QuitHotkey ?? "Ctrl+Alt+Shift+Q"}) and launch again.",
+                    "Set up DeskShell", MessageBoxButton.OK, MessageBoxImage.Information);
             Shutdown();
             return;
         }
         // The installer and updater ask a running DeskShell to quit before replacing its files.
         Installer.ListenForQuitRequests(() => Dispatcher.BeginInvoke(Quit));
-        // Other programs (a script, a Stream Deck button) can open Home by setting this event.
-        var home = new EventWaitHandle(false, EventResetMode.AutoReset, "DeskShell.ToggleHome");
-        ThreadPool.RegisterWaitForSingleObject(home, (_, _) => Dispatcher.BeginInvoke(ToggleHome), null, Timeout.Infinite, false);
-        var drawer = new EventWaitHandle(false, EventResetMode.AutoReset, "DeskShell.ToggleDrawer");
-        ThreadPool.RegisterWaitForSingleObject(drawer, (_, _) => Dispatcher.BeginInvoke(ToggleAppDrawer), null, Timeout.Infinite, false);
 
         DispatcherUnhandledException += (_, ex) =>
         {
@@ -73,7 +79,7 @@ public partial class App : Application
         AppDomain.CurrentDomain.UnhandledException += (_, ex) =>
         {
             Log.Error("Fatal error", ex.ExceptionObject as Exception);
-            TaskbarGuard.Restore();
+            if (Shell != null) TaskbarGuard.Restore();
         };
         TaskScheduler.UnobservedTaskException += (_, ex) =>
         {
@@ -83,7 +89,54 @@ public partial class App : Application
 
         base.OnStartup(e);
         Log.Info("Starting DeskShell");
+        try
+        {
+            var profile = PrepareSettings(Settings.FilePath, e.Args.Contains("--setup"));
+            if (profile == null || _quitting)
+            {
+                if (!_quitting) Shutdown();
+                return;
+            }
+            Settings = profile;
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Could not prepare DeskShell settings", ex);
+            MessageBox.Show($"DeskShell couldn't load setup. Check {Settings.FilePath} and try again.\n\n{ex.Message}",
+                "DeskShell setup", MessageBoxButton.OK, MessageBoxImage.Error);
+            Shutdown();
+            return;
+        }
 
+        _ = StartShellAsync();
+    }
+
+    internal static Settings? PrepareSettings(string path, bool repeatSetup)
+    {
+        var draft = Settings.LoadFrom(path);
+        if (!draft.SetupCompleted || repeatSetup)
+            return new OnboardingWindow(draft, path).ShowDialog() == true ? draft : null;
+        draft.TrySaveTo(path); // persist migrations on normal launches
+        return draft;
+    }
+
+    async Task StartShellAsync()
+    {
+        try
+        {
+            InitializeShell();
+            await FinishStartupAsync();
+        }
+        catch (Exception ex)
+        {
+            Log.Error("DeskShell startup failed", ex);
+            Quit();
+            MessageBox.Show($"DeskShell couldn't start.\n\n{ex.Message}", "DeskShell", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    void InitializeShell()
+    {
         // Creating %LOCALAPPDATA%\DeskShell\debug turns on ManagedShell's detailed log, for bug hunting.
         var logFolder = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskShell");
         if (System.IO.File.Exists(System.IO.Path.Combine(logFolder, "debug")))
@@ -93,14 +146,20 @@ public partial class App : Application
             ManagedShell.Common.Logging.ShellLogger.Severity = ManagedShell.Common.Logging.LogSeverity.Debug;
             ManagedShell.Common.Logging.ShellLogger.Attach(fileLog, false);
         }
-        Settings = Settings.Load();
         ThemeManager.Start(); // after the settings: the theme is in them
-        // Tiles are built in code from the current colours; rebuild them when the theme changes.
+        // Tiles and docks use dynamic resources. Only the notch builds pages from frozen brushes.
         ThemeManager.Changed += () =>
         {
-            _shellWindow?.RebuildTiles();
-            // The notch builds its panel in code from the theme's colours; make it afresh.
-            if (_notches.Count > 0) RebuildBars("theme changed");
+            if (_layoutChanging || _quitting) return;
+            for (var i = 0; i < _notches.Count; i++)
+            {
+                var old = _notches[i];
+                var replacement = new Notch.NotchWindow(Shell, old.Screen, Media, _clipboard!, _apps!);
+                replacement.Show();
+                _notches[i] = replacement;
+                _drawer?.ReplaceNotch(old, replacement);
+                old.ForceClose();
+            }
         };
 
         var config = ShellManager.DefaultShellConfig;
@@ -112,9 +171,11 @@ public partial class App : Application
         config.AutoStartTrayService = true;
         Shell = new ShellManager(config);
 
-        TaskbarGuard.Arm();
-        _hider = new TaskbarHider();
-        _ = FinishStartupAsync();
+        _hider = new TaskbarHider(() =>
+        {
+            HandTrayToWindows();
+            ReserveSpace();
+        });
     }
 
     /// <summary>
@@ -123,15 +184,22 @@ public partial class App : Application
     /// </summary>
     async Task FinishStartupAsync()
     {
-        if (!Settings.ShowWindowsTaskbar) _hider!.Start();
+        if (Settings.ShowWindowsTaskbar) _ = TaskbarGuard.TryArm();
+        else if (!_hider!.Start()) _hider.Stop();
         await WaitForWorkAreaToSettle();
         if (_quitting) return;
-        if (Settings.ShowWindowsTaskbar) HandTrayToWindows();
+        if (WindowsTaskbarVisible) HandTrayToWindows();
 
         var apps = _apps = new AppIndex();
         apps.Start();
         DockPins.Start(Shell, apps);
         Fullscreen = new FullscreenWatcher();
+        Fullscreen.MaximisedChanged += () =>
+        {
+            if (_quitting || !Settings.ShowDock || !Settings.DockStyle.HideWhenMaximised) return;
+            foreach (var dock in _docks) dock.UpdateVisibility();
+            ReserveSpace();
+        };
         // After a graphics driver reset WPF can leave the island and docks dead; start afresh instead.
         GraphicsResetWatcher.Reset += () =>
         {
@@ -176,12 +244,13 @@ public partial class App : Application
 
         // The shell panel
         _shellWindow = new ShellWindow(Shell, apps, _clipboard, Media);
+        try { EnsureWidgets(); }
+        catch (Exception ex) { Log.Error("Could not load desktop widgets", ex); }
 
         BadgeService.Instance.Start(Shell);
         _ = GameLibrary.RefreshAsync();
 
         // Game mode: while something runs fullscreen, get out of the way and do as little as possible.
-        GameMode.Start(Fullscreen);
         GameMode.Changed += on =>
         {
             GameModeSignal.Set(on); // DeskShell's other processes (the file index) pause too
@@ -196,6 +265,12 @@ public partial class App : Application
             TrimMemorySoon(TimeSpan.FromSeconds(2));
         };
 
+        GameMode.Start(Fullscreen);
+        // Only accept external commands once their windows are ready.
+        var home = new EventWaitHandle(false, EventResetMode.AutoReset, "DeskShell.ToggleHome");
+        ThreadPool.RegisterWaitForSingleObject(home, (_, _) => Dispatcher.BeginInvoke(ToggleHome), null, Timeout.Infinite, false);
+        var drawer = new EventWaitHandle(false, EventResetMode.AutoReset, "DeskShell.ToggleDrawer");
+        ThreadPool.RegisterWaitForSingleObject(drawer, (_, _) => Dispatcher.BeginInvoke(ToggleAppDrawer), null, Timeout.Infinite, false);
         RegisterHotkeys();
         StartupRegistration.Apply(Settings.StartWithWindows);
         ApplyFolderHandler();
@@ -255,38 +330,47 @@ public partial class App : Application
     {
         _hotkeys?.Dispose();
         _hotkeys = new HotkeyManager();
-        if (!_hotkeys.Register(Settings.ShellHotkey, ToggleHome) && Settings.ShellHotkey != "Ctrl+Alt+Space")
-            _hotkeys.Register("Ctrl+Alt+Space", ToggleHome);
+        // Never let the fallback for Home steal a configured shortcut (especially Quit).
+        var homeRegistered = _hotkeys.Register(Settings.ShellHotkey, ToggleHome);
         _hotkeys.Register(Settings.OverviewHotkey, () => Overview.Toggle());
         _hotkeys.Register(Settings.AppDrawerHotkey, ToggleAppDrawer);
         _hotkeys.Register(Settings.QuitHotkey, Quit);
-        if (!string.IsNullOrWhiteSpace(Settings.SearchHotkey)) _hotkeys.Register(Settings.SearchHotkey, () => OpenFileSearch());
+        if (!string.IsNullOrWhiteSpace(Settings.ActiveSearchHotkey)) _hotkeys.Register(Settings.ActiveSearchHotkey, () => OpenFileSearch());
+        if (!string.IsNullOrWhiteSpace(Settings.WorkflowHotkey)) _hotkeys.Register(Settings.WorkflowHotkey, () => ShowWorkflow(WorkflowPage.Switcher));
+        if (!string.IsNullOrWhiteSpace(Settings.RadialHotkey)) _hotkeys.Register(Settings.RadialHotkey, ToggleRadial);
+        if (!homeRegistered && Settings.ShellHotkey != "Ctrl+Alt+Space")
+            _hotkeys.Register("Ctrl+Alt+Space", ToggleHome);
     }
 
     /// <summary>Called by the settings window after saving.</summary>
-    public void ApplySettings(Settings updated)
+    public bool ApplySettings(Settings updated)
     {
         // Sage switched off or on: its notch tab goes or comes back with it.
-        if (updated.Sage != Settings.Sage)
+        if (updated.Sage && !Settings.Sage && Sage.SageLink.Installed && !updated.Notch.Tabs.Contains("sage"))
         {
-            if (!updated.Sage) updated.Notch.Tabs.Remove("sage");
-            else if (Sage.SageLink.Installed && !updated.Notch.Tabs.Contains("sage"))
-            {
-                var claude = updated.Notch.Tabs.IndexOf("claude");
-                updated.Notch.Tabs.Insert(claude >= 0 ? claude + 1 : Math.Min(1, updated.Notch.Tabs.Count), "sage");
-            }
+            var claude = updated.Notch.Tabs.IndexOf("claude");
+            updated.Notch.Tabs.Insert(claude >= 0 ? claude + 1 : Math.Min(1, updated.Notch.Tabs.Count), "sage");
         }
         var sageChanged = updated.Sage != Settings.Sage;
-        var taskbarChanged = updated.ShowWindowsTaskbar != Settings.ShowWindowsTaskbar;
+        var taskbarChanged = updated.ShowWindowsTaskbar != WindowsTaskbarVisible;
+        var notchChanged = System.Text.Json.JsonSerializer.Serialize(updated.Notch) != System.Text.Json.JsonSerializer.Serialize(Settings.Notch);
+        var islandChanged = System.Text.Json.JsonSerializer.Serialize(updated.Island) != System.Text.Json.JsonSerializer.Serialize(Settings.Island);
         var dockChanged = updated.ShowIsland != Settings.ShowIsland || updated.IslandOnAllMonitors != Settings.IslandOnAllMonitors ||
                           updated.IslandReserveSpace != Settings.IslandReserveSpace || updated.IslandLook != Settings.IslandLook ||
-                          System.Text.Json.JsonSerializer.Serialize(updated.Notch) != System.Text.Json.JsonSerializer.Serialize(Settings.Notch) ||
-                          System.Text.Json.JsonSerializer.Serialize(updated.Island) != System.Text.Json.JsonSerializer.Serialize(Settings.Island) ||
+                          notchChanged || islandChanged || sageChanged ||
+                          updated.DockStyle != Settings.DockStyle || !updated.DockControls.SequenceEqual(Settings.DockControls) ||
                           updated.ShowDock != Settings.ShowDock || updated.DockOnAllMonitors != Settings.DockOnAllMonitors || Math.Abs(updated.DockHeight - Settings.DockHeight) > 0.5;
+        if (!notchChanged) updated.Notch = Settings.Notch;
+        if (!islandChanged) updated.Island = Settings.Island;
+        if (!updated.TrySave()) return false;
+
         if (!updated.ActiveWindowBorder) _border?.Reset();
         Settings = updated;
-        Settings.Save();
-        ThemeManager.Refresh();
+        GameMode.ApplySettings();
+        DockPins.ApplyOrder(updated.DockPins);
+        _layoutChanging = dockChanged;
+        try { ThemeManager.Refresh(); }
+        finally { _layoutChanging = false; }
         if (sageChanged)
         {
             if (Settings.Sage && Sage.SageLink.Installed) Sage.SageLink.Start(Dispatcher);
@@ -310,6 +394,19 @@ public partial class App : Application
         if (taskbarChanged) ApplyWindowsTaskbar();
         if (dockChanged) RebuildBars("settings changed");
         else if (taskbarChanged) ReserveSpace();
+        return true;
+    }
+
+    internal event Action? NotchTabsChanged;
+
+    internal bool UpdateNotchTabs(List<string> tabs)
+    {
+        var previous = Settings.Notch.Tabs;
+        Settings.Notch.Tabs = tabs;
+        if (!Settings.TrySave()) { Settings.Notch.Tabs = previous; return false; }
+        foreach (var notch in _notches) notch.RefreshTabs();
+        NotchTabsChanged?.Invoke();
+        return true;
     }
 
     public void SetWindowsTaskbar(bool show)
@@ -322,14 +419,13 @@ public partial class App : Application
     void ApplyWindowsTaskbar()
     {
         Log.Info(Settings.ShowWindowsTaskbar ? "Showing the Windows taskbar" : "Hiding the Windows taskbar");
-        if (Settings.ShowWindowsTaskbar)
+        if (Settings.ShowWindowsTaskbar || _hider?.Start() != true)
         {
             _hider?.Stop();
             HandTrayToWindows();
         }
         else
         {
-            _hider?.Start();
             CallTrayService("Resume");
             AskTrayAppsToReAddIcons();
         }
@@ -372,6 +468,29 @@ public partial class App : Application
         _settingsWindow.Activate();
     }
 
+    internal void RefreshNotchGlows()
+    {
+        foreach (var notch in _notches) notch.RefreshGlow();
+    }
+
+    internal void ShowClockSettings()
+    {
+        ShowSettings();
+        _settingsWindow?.ShowClockPage();
+    }
+
+    internal void ShowDockSettings()
+    {
+        ShowSettings();
+        _settingsWindow?.ShowDockPage();
+    }
+
+    internal void ShowBarSettings()
+    {
+        ShowSettings();
+        _settingsWindow?.ShowBars();
+    }
+
     /// <summary>Creates the island(s) and dock(s) the settings ask for and reserves their screen space.</summary>
     void CreateBars()
     {
@@ -409,11 +528,16 @@ public partial class App : Application
     List<AppBarScreen> DockScreens(List<AppBarScreen> all) => !Settings.ShowDock ? new List<AppBarScreen>()
         : Settings.DockOnAllMonitors ? all : all.Where(s => s.Primary).Take(1).ToList();
 
+    internal static bool DockAutoHidesOn(IntPtr monitor) =>
+        Settings.DockStyle.AutoHidesOn(monitor, Fullscreen?.MaximisedMonitors);
+
     /// <summary>What the dock or the Windows taskbar covers at the bottom of a screen, in device-independent pixels.</summary>
     public double BottomStrip(AppBarScreen screen)
     {
-        var dock = DockScreens(AppBarScreen.FromAllScreens()).Any(s => s.HMonitor == screen.HMonitor) ? Settings.DockHeight : 0.0;
-        if (!Settings.ShowWindowsTaskbar) return dock;
+        var hasDock = Settings.ShowDock && (Settings.DockOnAllMonitors || screen.Primary);
+        // A revealed dock overlays the app. Hovering must never resize maximised windows.
+        var dock = hasDock && !DockAutoHidesOn(screen.HMonitor) ? Settings.DockHeight : 0.0;
+        if (!WindowsTaskbarVisible) return dock;
         return Math.Max(dock, TaskbarHider.BottomStrip(screen.Bounds) / WindowManagement.WmNative.ScaleFor(screen.HMonitor));
     }
 
@@ -424,7 +548,7 @@ public partial class App : Application
 
         // Every screen gets its usable area set, so the hidden taskbar's strip goes to windows even where there's no bar.
         _workArea?.Reserve(all.Select(screen => (screen,
-            Settings.IslandReserveSpace && islandScreens.Any(s => s.HMonitor == screen.HMonitor) ? (Settings.UseNotch ? 36 : Settings.Island.ReservedHeight) : 0,
+            Settings.IslandReserveSpace && islandScreens.Any(s => s.HMonitor == screen.HMonitor) ? (Settings.UseNotch ? Settings.Notch.Face.Height + 2 : Settings.Island.ReservedHeight) : 0,
             BottomStrip(screen))));
     }
 
@@ -496,7 +620,7 @@ public partial class App : Application
             {
                 await Task.Delay(4000);
                 Log.Info($"After Explorer restart: {Shell.NotificationArea.TrayIcons.Count} tray icons (had {before})");
-                if (Settings.ShowWindowsTaskbar) ReserveSpace(); // its new taskbar exists by now
+                if (WindowsTaskbarVisible) ReserveSpace(); // its new taskbar exists by now
             });
         };
     }
@@ -504,7 +628,49 @@ public partial class App : Application
     /// <summary>The notch on <paramref name="screen"/> if there is one (the drawer grows out of it).</summary>
     public Notch.NotchWindow? NotchOn(AppBarScreen screen) => _notches.FirstOrDefault(n => n.Screen.HMonitor == screen.HMonitor);
 
-    /// <summary>The shell hotkey: with the notch, its Home panel on the screen you're on; otherwise the shell.</summary>
+    internal Tiles.TileBase? CreateTile(string id) =>
+        _shellWindow == null ? null : Tiles.TileFactory.Create(id, _shellWindow.TileContext);
+
+    DesktopWidgets EnsureWidgets() => _widgets ??= new DesktopWidgets(System.IO.Path.Combine(Settings.Folder, "widgets.json"), CreateTile);
+
+    public void ShowWidgets()
+    {
+        try
+        {
+            if (_widgetLibrary == null)
+            {
+                _widgetLibrary = new WidgetLibraryWindow(EnsureWidgets(), ZoneManager.ScreenAtCursor().DeviceName);
+                _widgetLibrary.Closed += (_, _) => _widgetLibrary = null;
+            }
+            if (_widgetLibrary.WindowState == WindowState.Minimized) _widgetLibrary.WindowState = WindowState.Normal;
+            _widgetLibrary.Show();
+            _widgetLibrary.Activate();
+        }
+        catch (Exception ex) { MessageBox.Show(ex.Message, "Could not open desktop widgets"); }
+    }
+
+    public void ToggleRadial()
+    {
+        if (_radial != null) { _radial.Dismiss(); return; }
+        _radial = new RadialMenu([
+            ("Widgets", "", ShowWidgets), ("Workspaces", "", () => ShowWorkflow(WorkflowPage.Workspaces)),
+            ("Switcher", "", () => ShowWorkflow(WorkflowPage.Switcher)), ("Review", "", () => ShowWorkflow(WorkflowPage.Review)),
+            ("Files", "", () => OpenFolder(null)), ("Apps", "", ToggleAppDrawer)
+        ]);
+        _radial.Closed += (_, _) => _radial = null;
+        _radial.Open();
+    }
+
+    internal void ShowWorkflow(WorkflowPage page, string? sessionId = null)
+    {
+        if (_workflowWindow == null)
+        {
+            _workflowWindow = new WorkflowWindow();
+            _workflowWindow.Closed += (_, _) => _workflowWindow = null;
+        }
+        _workflowWindow.OpenPage(page, sessionId);
+    }
+
     public void ToggleHome()
     {
         if (_notches.Count == 0)
@@ -657,6 +823,12 @@ public partial class App : Application
         if (_quitting) return;
         _quitting = true;
         Log.Info("Quitting DeskShell");
+        // The installer or Windows may close the setup dialog before any services exist.
+        if (Shell == null)
+        {
+            Shutdown();
+            return;
+        }
         // If something hangs while shutting down, leave anyway (with the taskbar back) rather than linger
         // half-closed, and say which step it was stuck in.
         new Thread(() =>
@@ -685,6 +857,7 @@ public partial class App : Application
         }
 
         Step("Task Manager", () => _taskManager?.Close());
+        Step("desktop widgets", () => { _radial?.Dismiss(); _widgetLibrary?.Close(); _widgets?.Dispose(); });
         Step("screen time", ScreenTime.Save);
         Step("Claude", Claude.ClaudeHub.Stop); // any waiting requests go back to Claude's own prompt
         Step("Sage", Sage.SageLink.Stop);

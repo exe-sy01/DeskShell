@@ -47,28 +47,13 @@ public partial class TaskManagerWindow : Window
 
     public TaskManagerWindow()
     {
-        ThemeManager.Use(Resources);
         InitializeComponent();
-        SourceInitialized += (_, _) =>
-        {
-            var hwnd = new WindowInteropHelper(this).Handle;
-            var dark = ThemeManager.IsDark ? 1 : 0;
-            WmNative.DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int)); // title bar follows the theme
-            var bg = ThemeManager.Current.Background;
-            uint caption = (uint)(bg.R | bg.G << 8 | bg.B << 16); // COLORREF: the title bar matches the window
-            WmNative.DwmSetWindowAttribute(hwnd, 35, ref caption, sizeof(uint)); // caption colour, Windows 11
-        };
-
-        var accent = TryFindResource("AccentColor") is Color c ? c : Color.FromRgb(0x60, 0xCD, 0xFF);
-        for (var i = 0; i < _heat.Length; i++)
-        {
-            _heat[i] = new SolidColorBrush(Color.FromArgb((byte)(i * 0x0B), accent.R, accent.G, accent.B));
-            _heat[i].Freeze();
-        }
+        ThemeManager.FollowFrame(this);
+        UpdateHeatColours();
+        ThemeManager.Changed += UpdateHeatColours;
 
         Processes.ItemsSource = _rows;
         PerformanceHost.Content = _performance;
-        UpdateHeaders();
 
         _timer = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) => _ = TickAsync(), Dispatcher);
         Loaded += (_, _) =>
@@ -83,8 +68,19 @@ public partial class TaskManagerWindow : Window
             _armTimer?.Stop();
             _sampler.Dispose();
             _performance.Clear();
-            ThemeManager.Release(Resources);
+            ThemeManager.Changed -= UpdateHeatColours;
         };
+    }
+
+    // Rows keep these brushes between samples. Recolour the existing instances in place.
+    void UpdateHeatColours()
+    {
+        for (var i = 0; i < _heat.Length; i++)
+        {
+            _heat[i] ??= new SolidColorBrush();
+            _heat[i].Color = ThemeManager.Current.Accent with { A = (byte)(i * 0x0B) };
+        }
+        UpdateHeaders();
     }
 
     // ---------- sampling ----------

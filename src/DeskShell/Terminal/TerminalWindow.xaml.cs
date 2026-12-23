@@ -22,8 +22,8 @@ public partial class TerminalWindow : Window
 
     public TerminalWindow()
     {
-        ThemeManager.Use(Resources);
         InitializeComponent();
+        ThemeManager.FollowFrame(this);
         var prefs = TerminalPrefs.Current;
         Width = Math.Max(MinWidth, prefs.Width);
         Height = Math.Max(MinHeight, prefs.Height);
@@ -35,8 +35,6 @@ public partial class TerminalWindow : Window
         SourceInitialized += (_, _) =>
         {
             var hwnd = new WindowInteropHelper(this).Handle;
-            var on = ThemeManager.IsDark ? 1 : 0;
-            WmNative.DwmSetWindowAttribute(hwnd, 20, ref on, sizeof(int)); // frame follows the theme
             var round = 2;
             WmNative.DwmSetWindowAttribute(hwnd, 33, ref round, sizeof(int)); // rounded corners
             FitMaximized();
@@ -49,7 +47,6 @@ public partial class TerminalWindow : Window
         Closed += (_, _) =>
         {
             ThemeManager.Changed -= OnThemeChanged;
-            ThemeManager.Release(Resources);
             foreach (var tab in _tabs) tab.Session.Dispose();
         };
         ThemeManager.Changed += OnThemeChanged;

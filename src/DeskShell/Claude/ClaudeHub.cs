@@ -188,7 +188,7 @@ public static class ClaudeHub
                 if (done != approval.Answer.Task)
                 {
                     // Not answered here in time: Claude's own prompt takes over.
-                    _ui.BeginInvoke(() => Drop(approval));
+                    _ = _ui.BeginInvoke(() => Drop(approval));
                     return;
                 }
                 var reply = approval.Answer.Task.Result ?? "";

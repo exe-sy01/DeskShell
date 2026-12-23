@@ -102,16 +102,17 @@ public sealed class CalendarTile : PanelTile
             var today = inMonth && _month.AddDays(day - 1) == DateTime.Today;
             var label = Text(inMonth ? day.ToString(CultureInfo.CurrentCulture) : "", 12.5, bold: today);
             label.HorizontalAlignment = HorizontalAlignment.Center;
-            if (today) label.Foreground = Res<Brush>("OnAccentBrush");
-            _days.Children.Add(new Border
+            if (today) label.SetResourceReference(TextBlock.ForegroundProperty, "OnAccentBrush");
+            var dayCell = new Border
             {
                 Width = 28,
                 Height = 28,
                 Margin = new Thickness(0, 1, 0, 1),
                 CornerRadius = new CornerRadius(14),
-                Background = today ? Res<Brush>("AccentBrush") : Brushes.Transparent,
                 Child = label
-            });
+            };
+            if (today) dayCell.SetResourceReference(Border.BackgroundProperty, "AccentBrush");
+            _days.Children.Add(dayCell);
         }
     }
 }
@@ -130,7 +131,9 @@ public sealed class ClipboardTile : PanelTile
         stack.Children.Add(_empty);
         stack.Children.Add(_list);
         Body = Scroll(stack);
-        c.Clipboard.Items.CollectionChanged += (_, _) => { if (IsVisible) Build(); };
+        void Refresh(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e) { if (IsVisible) Build(); }
+        Loaded += (_, _) => c.Clipboard.Items.CollectionChanged += Refresh;
+        Unloaded += (_, _) => c.Clipboard.Items.CollectionChanged -= Refresh;
     }
 
     public override string Id => "clipboard";
@@ -265,19 +268,14 @@ public sealed class NotificationsTile : PanelTile
 
 public sealed class TrayTile : PanelTile
 {
-    readonly ItemsControl _icons;
+    readonly TrayGrid _icons;
 
     public TrayTile(ShellContext c) : base(c, "Background apps")
     {
-        _icons = new ItemsControl
+        _icons = new TrayGrid(() => CloseShell(), () => Context.BeginAppMenu())
         {
-            ItemTemplate = Res<DataTemplate>("TrayIconTemplate"),
-            ItemsPanel = Res<ItemsPanelTemplate>("WrapItemsPanel"),
             ItemsSource = c.Shell.NotificationArea.AllIcons
         };
-        _icons.PreviewMouseDown += (_, e) => Forward(e, down: true);
-        _icons.PreviewMouseUp += (_, e) => Forward(e, down: false);
-        _icons.MouseMove += (_, e) => Hover(e);
         Body = Scroll(_icons);
     }
 
@@ -285,9 +283,29 @@ public sealed class TrayTile : PanelTile
     public override string Title => "Background apps (tray)";
     public override (int W, int H)[] Sizes => [(2, 2), (2, 1), (4, 1), (4, 2)];
 
+    public override void OnClosed() => _icons.ResetHover();
+}
+
+/// <summary>The shell tile and dock flyout both forward clicks to the actual tray app.</summary>
+internal sealed class TrayGrid : ItemsControl
+{
+    readonly Action _dismiss, _beginMenu;
+
+    public TrayGrid(Action dismiss, Action beginMenu)
+    {
+        _dismiss = dismiss;
+        _beginMenu = beginMenu;
+        SetResourceReference(ItemTemplateProperty, "TrayIconTemplate");
+        SetResourceReference(ItemsPanelProperty, "WrapItemsPanel");
+        PreviewMouseDown += (_, e) => Forward(e, down: true);
+        PreviewMouseUp += (_, e) => Forward(e, down: false);
+        MouseMove += (_, e) => Hover(e);
+        MouseLeave += (_, _) => ResetHover();
+    }
+
     NotifyIcon? _hovered;
 
-    static (FrameworkElement? Element, NotifyIcon? Icon) Find(object source)
+    static (FrameworkElement? Element, NotifyIcon? Icon) FindTray(object source)
     {
         for (var d = source as DependencyObject; d != null; d = VisualTreeHelper.GetParent(d))
             if (d is FrameworkElement { DataContext: NotifyIcon icon } fe && fe.Name == "TrayBg") return (fe, icon);
@@ -296,7 +314,7 @@ public sealed class TrayTile : PanelTile
 
     void Hover(MouseEventArgs e)
     {
-        var (element, icon) = Find(e.OriginalSource);
+        var (element, icon) = FindTray(e.OriginalSource);
         if (icon == _hovered) return;
         _hovered?.IconMouseLeave(MouseHelper.GetCursorPositionParam());
         _hovered = icon;
@@ -309,7 +327,7 @@ public sealed class TrayTile : PanelTile
 
     void Forward(MouseButtonEventArgs e, bool down)
     {
-        var (_, icon) = Find(e.OriginalSource);
+        var (_, icon) = FindTray(e.OriginalSource);
         if (icon == null) return;
         e.Handled = true;
         var pos = MouseHelper.GetCursorPositionParam();
@@ -321,18 +339,18 @@ public sealed class TrayTile : PanelTile
         else if (e.ChangedButton == MouseButton.Right)
         {
             // Right-click opens the app's own menu (Quit, Settings…). Keep the shell open, but let the menu sit above it.
-            Context.BeginAppMenu();
+            _beginMenu();
             icon.IconMouseUp(e.ChangedButton, pos, dbl);
         }
         else
         {
             // Left-click usually opens the app's window; get out of its way.
-            CloseShell();
+            _dismiss();
             icon.IconMouseUp(e.ChangedButton, pos, dbl);
         }
     }
 
-    public override void OnClosed()
+    internal void ResetHover()
     {
         _hovered?.IconMouseLeave(MouseHelper.GetCursorPositionParam());
         _hovered = null;
@@ -418,7 +436,9 @@ public sealed class GamesTile : PanelTile
         stack.Children.Add(_empty);
         stack.Children.Add(_grid);
         Body = Scroll(stack);
-        GameLibrary.Changed += () => { if (IsVisible) Build(); };
+        void Refresh() { if (IsVisible) Build(); }
+        Loaded += (_, _) => GameLibrary.Changed += Refresh;
+        Unloaded += (_, _) => GameLibrary.Changed -= Refresh;
     }
 
     public override string Id => "games";

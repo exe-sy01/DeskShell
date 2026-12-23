@@ -69,7 +69,7 @@ internal sealed class WindowPlacer : IDisposable
 
     void Place(ApplicationWindow window, IntPtr hwnd)
     {
-        if (!IsWindow(hwnd) || !window.ShowInTaskbar) return;
+        if (!IsWindow(hwnd) || !window.ShowInTaskbar || Services.NamedWorkspaces.RecentlyPlaced(hwnd) || Desktop.EmbeddedWindow.SkipPlacement(hwnd)) return;
         var app = Path.GetFileNameWithoutExtension(window.WinFileName ?? "");
 
         var rule = App.Settings.AppRules.FirstOrDefault(r =>
@@ -144,7 +144,7 @@ internal sealed class WindowPlacer : IDisposable
     bool Capture(ApplicationWindow window)
     {
         var key = KeyOf(window);
-        if (key == null || IsIconic(window.Handle)) return false;
+        if (key == null || IsIconic(window.Handle) || Desktop.EmbeddedWindow.SkipPlacement(window.Handle)) return false;
         var p = new WINDOWPLACEMENT { length = Marshal.SizeOf<WINDOWPLACEMENT>() };
         if (!GetWindowPlacement(window.Handle, ref p)) return false;
         var r = p.rcNormalPosition;

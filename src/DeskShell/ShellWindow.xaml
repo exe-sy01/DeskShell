@@ -1,6 +1,7 @@
 <Window x:Class="DeskShell.ShellWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:DeskShell"
         xmlns:tiles="clr-namespace:DeskShell.Tiles"
         Title="DeskShell"
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
@@ -35,14 +36,14 @@
             <Border x:Name="Card" Grid.Column="1" Width="1000" Background="{DynamicResource IslandBrush}" BorderBrush="{DynamicResource IslandEdgeBrush}" BorderThickness="1" CornerRadius="28" Padding="28,22,28,22">
                 <StackPanel>
                     <!-- Time and search -->
-                    <Grid Margin="0,0,0,18">
+                    <Grid Margin="0,0,0,22">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="400" />
                         </Grid.ColumnDefinitions>
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock x:Name="ClockText" FontFamily="{StaticResource DisplayFont}" FontSize="46" FontWeight="SemiBold" VerticalAlignment="Center" />
-                            <TextBlock x:Name="DateText" Foreground="{DynamicResource TextDimBrush}" FontSize="15" Margin="16,8,0,0" VerticalAlignment="Center" />
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock x:Name="ClockText" FontFamily="{StaticResource DisplayFont}" FontSize="39" FontWeight="SemiBold" />
+                            <TextBlock x:Name="DateText" Foreground="{DynamicResource TextDimBrush}" FontSize="14" />
                         </StackPanel>
                         <TextBox x:Name="SearchBox" Grid.Column="1" Style="{StaticResource SearchBox}" Tag="Search apps"
                                  VerticalAlignment="Center" TextChanged="SearchBox_TextChanged" />
@@ -76,16 +77,12 @@
                     </Grid>
 
                     <!-- Shown while customising -->
-                    <WrapPanel x:Name="AddTilesBar" Visibility="Collapsed" Margin="0,16,0,0" />
+            <WrapPanel x:Name="AddTilesBar" Visibility="Collapsed" Margin="0,16,0,0" TextElement.Foreground="{DynamicResource TextDimBrush}" />
 
                     <!-- Power and shell controls -->
-                    <Grid Margin="0,18,0,0">
-                        <StackPanel Orientation="Horizontal">
-                            <Button Style="{StaticResource PillButton}" Tag="&#xE72E;" Content="Lock" Margin="0,0,8,0" Click="Lock_Click" />
-                            <Button Style="{StaticResource PillButton}" Tag="&#xE708;" Content="Sleep" Margin="0,0,8,0" Click="Sleep_Click" />
-                            <Button x:Name="RestartButton" Style="{StaticResource PillButton}" Tag="&#xE777;" Content="Restart" Margin="0,0,8,0" Click="Restart_Click" />
-                            <Button x:Name="ShutdownButton" Style="{StaticResource PillButton}" Tag="&#xE7E8;" Content="Shut down" Click="Shutdown_Click" />
-                        </StackPanel>
+                    <Border Height="1" Background="{DynamicResource EdgeBrush}" Margin="0,17,0,12" />
+                    <Grid>
+                        <local:PowerButton x:Name="Power" HorizontalAlignment="Left" Style="{StaticResource PillButton}" />
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                             <Button x:Name="UpdateButton" Style="{StaticResource AccentButton}" Tag="&#xE896;" Margin="0,0,8,0" Visibility="Collapsed"
                                     Click="Update_Click" ToolTip="Download and install the new version (DeskShell restarts)" />
@@ -99,13 +96,13 @@
                             </Button>
                             <Button x:Name="CustomiseButton" Style="{StaticResource PillButton}" Tag="&#xE70F;" Content="Customise" Margin="0,0,8,0"
                                     Click="Customise_Click" ToolTip="Move, resize, add and remove tiles" />
-                            <Button Style="{StaticResource GhostButton}" Click="Overview_Click" ToolTip="Show all windows">
+                            <Button Style="{StaticResource GhostButton}" Click="Overview_Click" ToolTip="Show all windows" AutomationProperties.Name="Show all windows">
                                 <TextBlock Style="{StaticResource Icon}" Text="&#xE7C4;" />
                             </Button>
-                            <Button Style="{StaticResource GhostButton}" Click="Settings_Click" ToolTip="DeskShell settings">
+                            <Button Style="{StaticResource GhostButton}" Click="Settings_Click" ToolTip="DeskShell settings" AutomationProperties.Name="DeskShell settings">
                                 <TextBlock Style="{StaticResource Icon}" Text="&#xE713;" />
                             </Button>
-                            <Button Style="{StaticResource GhostButton}" Click="Quit_Click" ToolTip="Quit DeskShell and bring back the Windows taskbar">
+                            <Button Style="{StaticResource GhostButton}" Click="Quit_Click" ToolTip="Quit DeskShell and bring back the Windows taskbar" AutomationProperties.Name="Quit DeskShell">
                                 <TextBlock Style="{StaticResource Icon}" Text="&#xE711;" />
                             </Button>
                         </StackPanel>
@@ -117,7 +114,10 @@
             <ContentControl x:Name="LeftHost" Grid.Column="0" Focusable="False" VerticalAlignment="Top" />
             <ContentControl x:Name="RightHost" Grid.Column="2" Focusable="False" VerticalAlignment="Top" />
 
-            <TextBlock x:Name="HintText" Grid.Row="2" Grid.ColumnSpan="3" HorizontalAlignment="Center" Margin="0,12,0,0" Foreground="White" Opacity="0.75" FontSize="12" />
+            <Border Grid.Row="2" Grid.ColumnSpan="3" HorizontalAlignment="Center" Margin="0,12,0,0"
+                    CornerRadius="10" Padding="12,4" Background="{DynamicResource DockBrush}">
+                <TextBlock x:Name="HintText" Foreground="{DynamicResource TextBrush}" FontSize="12" />
+            </Border>
         </Grid>
     </Grid>
 </Window>

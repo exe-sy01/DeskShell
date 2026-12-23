@@ -129,7 +129,7 @@ public sealed class TileHost : Grid
         RowSpan = height;
         Children.Add(tile);
 
-        _sizeLabel = new TextBlock { FontSize = 11, Foreground = (Brush)Application.Current.FindResource("TextBrush"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
+        _sizeLabel = new TextBlock { FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
         var resize = EditButton("", "Change size");
         resize.Click += (_, _) => CycleSize();
         var hide = EditButton("", "Remove tile");
@@ -145,7 +145,6 @@ public sealed class TileHost : Grid
             Text = tile.Title,
             FontSize = 13,
             FontWeight = FontWeights.SemiBold,
-            Foreground = (Brush)Application.Current.FindResource("TextBrush"),
             Margin = new Thickness(12, 10, 0, 0)
         };
 

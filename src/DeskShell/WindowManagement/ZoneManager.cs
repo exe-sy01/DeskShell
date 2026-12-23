@@ -174,7 +174,6 @@ internal sealed class ZoneOverlay : Window
         _lastHighlight = highlight;
 
         var scale = ScaleFor(screen.HMonitor);
-        var accent = (Color)Application.Current.FindResource("AccentColor");
         _canvas.Children.Clear();
         for (var i = 0; i < zones.Count; i++)
         {
@@ -186,18 +185,18 @@ internal sealed class ZoneOverlay : Window
                 Height = z.Height / scale,
                 CornerRadius = new CornerRadius(8),
                 BorderThickness = new Thickness(2),
-                BorderBrush = new SolidColorBrush(on ? accent : Color.FromArgb(0x90, 0xFF, 0xFF, 0xFF)),
-                Background = new SolidColorBrush(on ? Color.FromArgb(0x55, accent.R, accent.G, accent.B) : Color.FromArgb(0x40, 0x10, 0x14, 0x18)),
-                Child = new TextBlock
-                {
-                    Text = (i + 1).ToString(),
-                    FontSize = 40,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = new SolidColorBrush(Color.FromArgb(on ? (byte)0xFF : (byte)0xA0, 0xFF, 0xFF, 0xFF)),
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center
-                }
             };
+            box.SetResourceReference(Border.BorderBrushProperty, on ? "AccentBrush" : "StrongEdgeBrush");
+            box.SetResourceReference(Border.BackgroundProperty, on ? "ZoneActiveBrush" : "ZoneBrush");
+            var number = new TextBlock { Text = (i + 1).ToString(), FontSize = 36, FontWeight = FontWeights.SemiBold };
+            number.SetResourceReference(TextBlock.ForegroundProperty, on ? "OnAccentBrush" : "TextBrush");
+            var label = new Border
+            {
+                CornerRadius = new CornerRadius(12), Padding = new Thickness(18, 6, 18, 6), Child = number,
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+            };
+            label.SetResourceReference(Border.BackgroundProperty, on ? "AccentBrush" : "CardBrush");
+            box.Child = label;
             Canvas.SetLeft(box, (z.Left - b.X) / scale);
             Canvas.SetTop(box, (z.Top - b.Y) / scale);
             _canvas.Children.Add(box);

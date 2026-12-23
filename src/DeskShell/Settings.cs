@@ -2,6 +2,7 @@ using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Windows.Input;
+using System.Windows.Threading;
 
 namespace DeskShell;
 
@@ -125,8 +126,9 @@ public sealed class IslandStyle
 /// <summary>One look for everything DeskShell draws: the notch, drawer, shell, File Explorer, Task Manager and settings.</summary>
 public sealed class ThemeSettings
 {
-    /// <summary>"black", "graphite", "light" or "windows" (follows Windows' light/dark mode).</summary>
-    public string Preset { get; set; } = "black";
+    public const string DefaultPreset = "midnight";
+    /// <summary>A DeskShell palette ID, or "windows" to follow Windows' light/dark mode.</summary>
+    public string Preset { get; set; } = DefaultPreset;
     /// <summary>Use Windows' accent colour (otherwise the preset's or your own).</summary>
     public bool WindowsAccent { get; set; }
     /// <summary>
@@ -136,14 +138,37 @@ public sealed class ThemeSettings
     public Dictionary<string, string> Colors { get; set; } = new();
 }
 
+/// <summary>The collapsed clock, in device-independent pixels. The expanded panel has its own layout.</summary>
+public sealed record ClockFaceStyle(int Width = 186, int Height = 34, int Radius = 13, double FontSize = 13.5,
+    string Font = "system", bool Bold = true, bool Centred = false, bool Accent = false,
+    bool TwelveHour = false, bool Date = false, bool Pet = true, bool Activity = true)
+{
+    // Keep the closed outline inside both the notification and the expanded panel.
+    internal ClockFaceStyle Constrain()
+    {
+        var height = Math.Clamp(Height, Date ? 40 : 28, 60);
+        return this with
+        {
+            Width = Math.Clamp(Width, 112, 380),
+            Height = height,
+            Radius = Math.Clamp(Radius, 0, height / 2),
+            FontSize = Math.Clamp(FontSize, 11, 24)
+        };
+    }
+}
+
 /// <summary>The notch: a small clock at the top edge that grows into the Home panel when you rest the mouse on it.</summary>
 public sealed class NotchStyle
 {
+    public ClockFaceStyle Face { get; set => field = value.Constrain(); } = new();
     /// <summary>Colour that breathes along the notch's edges (#RRGGBB).</summary>
     public string GlowColor { get; set; } = "#E040FB";
     public bool Glow { get; set; } = true;
-    /// <summary>The glow slowly fades in and out (off: it stays lit).</summary>
+    /// <summary>Legacy motion switch. Turning it off keeps the selected animation for next time.</summary>
     public bool Breathing { get; set; } = true;
+    public string GlowAnimation { get; set; } = "breathing";
+    public double GlowSpeed { get; set => field = Math.Clamp(value, 0.5, 2); } = 1;
+    [JsonIgnore] internal string ActiveGlow => Breathing ? GlowAnimation : "steady";
     /// <summary>Colour of the gauges, bars and the timer in the panel.</summary>
     public string PanelColor { get; set; } = "#FF6A1F";
     /// <summary>How long the mouse rests on the notch before it opens, in milliseconds.</summary>
@@ -163,6 +188,17 @@ public sealed class NotchStyle
     public int FocusMinutes { get; set; } = 25;
     public int BreakMinutes { get; set; } = 5;
 }
+
+public sealed record DockLayout(bool ShowSystem = true, bool SeparateSystem = true,
+    bool WindowTitles = true, bool ShowDate = true, bool ClockSeconds = false, bool HideWhenMaximised = false,
+    bool AutoHide = false, string RevealZone = "edge")
+{
+    internal bool AutoHidesOn(IntPtr monitor, IReadOnlySet<IntPtr>? maximised) =>
+        AutoHide || (HideWhenMaximised && maximised?.Contains(monitor) == true);
+}
+
+public sealed record ExplorerLayout(bool Sidebar = true, bool CommandBar = true, bool StatusBar = true,
+    int RowHeight = 30, int TileWidth = 120);
 
 /// <summary>User settings, stored as editable JSON in %APPDATA%\DeskShell\settings.json.</summary>
 public sealed class Settings
@@ -187,6 +223,8 @@ public sealed class Settings
     /// <summary>Search files: an index of every file and folder name on the NTFS drives, kept current (off deletes it).</summary>
     public bool FileSearch { get; set; } = true;
     public string SearchHotkey { get; set; } = "Alt+F";
+    public string WorkflowHotkey { get; set; } = "Ctrl+Alt+K";
+    public string RadialHotkey { get; set; } = "Ctrl+Alt+R";
     /// <summary>Apps opened from the drawer, most recent first.</summary>
     public List<string> RecentApps { get; set; } = new();
 
@@ -214,7 +252,12 @@ public sealed class Settings
     public bool DockOnAllMonitors { get; set; } = true;
     public double DockHeight { get; set; } = 64;
 
+    public DockLayout DockStyle { get; set; } = new();
+    public List<string> DockControls { get; set; } = ["tray", "network", "volume", "battery", "notifications", "clock", "desktop"];
+    public ExplorerLayout ExplorerStyle { get; set; } = new();
+
     // General
+    public bool SetupCompleted { get; set; }
     public bool StartWithWindows { get; set; }
     /// <summary>GitHub repository ("owner/name") whose releases DeskShell updates from. Empty = no update checks.</summary>
     public string UpdateRepo { get; set; } = "";
@@ -285,34 +328,29 @@ public sealed class Settings
     static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
+        RespectNullableAnnotations = true,
         DefaultIgnoreCondition = JsonIgnoreCondition.Never,
         ReadCommentHandling = JsonCommentHandling.Skip,
         AllowTrailingCommas = true
     };
 
-    public static Settings Load()
+    /// <summary>Prepare a draft in memory. Only a missing file means a new profile.</summary>
+    public static Settings Load() => LoadFrom(FilePath);
+
+    internal static Settings LoadFrom(string path)
     {
+        Settings draft;
         try
         {
-            if (File.Exists(FilePath))
-            {
-                var loaded = JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath), JsonOptions) ?? new Settings();
-                loaded.PlaceNewTiles();
-                loaded.Migrate();
-                loaded.Save(); // writes any settings added since the file was created
-                return loaded;
-            }
+            draft = ReadFile(path) ?? throw new JsonException("Expected a settings object.");
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
-            Log.Error("Could not read settings.json, using defaults", ex);
-            return new Settings();
+            draft = new Settings();
         }
-
-        var fresh = new Settings();
-        fresh.Migrations.Add("island");
-        fresh.Save();
-        return fresh;
+        draft.PlaceNewTiles();
+        draft.Migrate();
+        return draft;
     }
 
     /// <summary>Reads the settings without changing the file (for DeskShell's other processes, like the file explorer).</summary>
@@ -320,12 +358,46 @@ public sealed class Settings
     {
         try
         {
-            return File.Exists(FilePath) ? JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath), JsonOptions) : null;
+            return File.Exists(FilePath) ? ReadFile(FilePath) : null;
         }
         catch
         {
-            return null; // being written right now; the caller tries again later
+            return null;
         }
+    }
+
+    static Settings? ReadFile(string path)
+    {
+        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        using var reader = new StreamReader(file);
+        return JsonSerializer.Deserialize<Settings>(reader.ReadToEnd(), JsonOptions);
+    }
+
+    /// <summary>Refreshes settings in DeskShell's helper processes after an edit or an atomic replacement.</summary>
+    internal static FileSystemWatcher Watch(Dispatcher dispatcher, Action refresh) => WatchFile(FilePath, dispatcher, refresh);
+
+    static FileSystemWatcher WatchFile(string path, Dispatcher dispatcher, Action refresh)
+    {
+        var watcher = new FileSystemWatcher(Path.GetDirectoryName(path)!, Path.GetFileName(path))
+        {
+            NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size
+        };
+        var debounce = new DispatcherTimer(TimeSpan.FromMilliseconds(400), DispatcherPriority.Background, (sender, _) =>
+        {
+            ((DispatcherTimer)sender!).Stop();
+            refresh();
+        }, dispatcher);
+        debounce.Stop();
+        void QueueRefresh(object sender, FileSystemEventArgs e) => dispatcher.BeginInvoke(() =>
+        {
+            debounce.Stop();
+            debounce.Start();
+        });
+        watcher.Changed += QueueRefresh;
+        watcher.Created += QueueRefresh;
+        watcher.Renamed += QueueRefresh;
+        watcher.EnableRaisingEvents = true;
+        return watcher;
     }
 
     void Migrate()
@@ -370,6 +442,11 @@ public sealed class Settings
                 var claude = Notch.Tabs.IndexOf("claude");
                 Notch.Tabs.Insert(claude >= 0 ? claude + 1 : Math.Min(1, Notch.Tabs.Count), "sage");
             }
+        }
+        if (!Migrations.Contains("notch-tandem") && File.Exists(DeskShell.Services.TandemWorkflow.Executable))
+        {
+            Migrations.Add("notch-tandem");
+            if (!Notch.Tabs.Contains("tandem")) Notch.Tabs.Insert(Math.Min(1, Notch.Tabs.Count), "tandem");
         }
         // The Notifications tab: right after Home.
         if (!Migrations.Contains("notch-notifications"))
@@ -426,27 +503,69 @@ public sealed class Settings
         Save();
     }
 
-    public void Save()
+    public void Save() => TrySave();
+
+    public bool TrySave() => TrySaveTo(FilePath);
+
+    internal bool TrySaveTo(string path)
     {
+        var folder = Path.GetDirectoryName(path)!;
+        var temporary = Path.Combine(folder, $"settings-{Guid.NewGuid():N}.tmp");
         try
         {
-            Directory.CreateDirectory(Folder);
-            File.WriteAllText(FilePath, JsonSerializer.Serialize(this, JsonOptions));
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(temporary, JsonSerializer.Serialize(this, JsonOptions));
+            if (File.Exists(path)) File.Replace(temporary, path, destinationBackupFileName: null);
+            else File.Move(temporary, path);
+            return true;
         }
         catch (Exception ex)
         {
             Log.Error("Could not write settings.json", ex);
+            try { File.Delete(temporary); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            return false;
         }
     }
 
     public Settings Clone() => JsonSerializer.Deserialize<Settings>(JsonSerializer.Serialize(this, JsonOptions), JsonOptions)!;
+
+    [JsonIgnore] internal string ActiveSearchHotkey => FileSearch ? SearchHotkey : "";
+
+    internal string? ShortcutProblem()
+    {
+        (string Name, string Text, bool Optional)[] shortcuts =
+        [
+            ("Home", ShellHotkey, false), ("App drawer", AppDrawerHotkey, false),
+            ("Overview", OverviewHotkey, false), ("Quit", QuitHotkey, false),
+            ("File search", ActiveSearchHotkey, true), ("Quick switcher", WorkflowHotkey, true),
+            ("Radial menu", RadialHotkey, true)
+        ];
+        var used = new Dictionary<(uint, uint), string>();
+        if (UseDeskShellFiles) used.Add((Native.MOD_WIN, 0x45), "File explorer");
+        if (UseDeskShellTaskManager) used.Add((Native.MOD_CONTROL | Native.MOD_SHIFT, 0x1B), "Task Manager");
+        if (CustomAltTab)
+        {
+            used.Add((Native.MOD_ALT, 0x09), "Window switcher");
+            used.Add((Native.MOD_ALT | Native.MOD_SHIFT, 0x09), "Window switcher");
+        }
+        foreach (var (name, text, optional) in shortcuts)
+        {
+            if (optional && string.IsNullOrWhiteSpace(text)) continue;
+            if (!TryParseHotkey(text, out var mods, out var key)) return $"Enter a valid shortcut for {name}.";
+            if (!used.TryAdd((mods, key), name)) return $"{name} and {used[(mods, key)]} use the same shortcut.";
+        }
+        return null;
+    }
 
     /// <summary>Parses text like "Ctrl+Alt+Space" into RegisterHotKey modifiers and a virtual key.</summary>
     public static bool TryParseHotkey(string text, out uint modifiers, out uint vk)
     {
         modifiers = 0;
         vk = 0;
-        foreach (var raw in text.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        foreach (var raw in text.Split('+', StringSplitOptions.TrimEntries))
         {
             switch (raw.ToLowerInvariant())
             {
@@ -455,8 +574,12 @@ public sealed class Settings
                 case "shift": modifiers |= Native.MOD_SHIFT; break;
                 case "win" or "windows": modifiers |= Native.MOD_WIN; break;
                 default:
-                    if (!Enum.TryParse<Key>(raw, true, out var key)) return false;
+                    if (vk != 0 || raw.Length == 0 || !char.IsLetter(raw[0]) || raw.Contains(',') ||
+                        !Enum.TryParse<Key>(raw, true, out var key) ||
+                        key is Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt or
+                            Key.LeftShift or Key.RightShift or Key.LWin or Key.RWin) return false;
                     vk = (uint)KeyInterop.VirtualKeyFromKey(key);
+                    if (vk == 0) return false;
                     break;
             }
         }

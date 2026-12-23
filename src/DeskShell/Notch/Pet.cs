@@ -54,7 +54,8 @@ public sealed class Pet : FrameworkElement
         _frames = new DispatcherTimer(TimeSpan.FromMilliseconds(40), DispatcherPriority.Render, (_, _) => Step(), Dispatcher);
         _frames.Stop();
         // Eyes follow the mouse, a few times a second, and only redraw when where they look changes.
-        _watch = new DispatcherTimer(TimeSpan.FromMilliseconds(120), DispatcherPriority.Background, (_, _) => Watch(), Dispatcher);
+        _watch = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(120) };
+        _watch.Tick += (_, _) => Watch();
         IsVisibleChanged += (_, _) => SetRunning(IsVisible);
         MouseLeftButtonUp += (_, e) => { Poke(); e.Handled = true; };
     }
@@ -190,7 +191,7 @@ public sealed class Pet : FrameworkElement
     {
         var s = ActualWidth / 26;
         if (s <= 0) return;
-        var accent = ThemeManager.Current.Accent;
+        var accent = (TryFindResource("AccentBrush") as SolidColorBrush)?.Color ?? ThemeManager.Current.Accent;
         var visorColour = Color.FromRgb(0x12, 0x12, 0x16);
         var eyeColour = Color.FromRgb(0xEF, 0xFF, 0xF6);
 

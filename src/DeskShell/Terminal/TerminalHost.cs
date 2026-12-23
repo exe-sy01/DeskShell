@@ -216,19 +216,11 @@ public sealed class TerminalApp : Application
         ThemeSettings? lastTheme = null;
         ThemeManager.Source = () => lastTheme = Settings.ReadOnly()?.Theme ?? lastTheme ?? new ThemeSettings();
         ThemeManager.Start();
-        ThemeManager.Use(Resources);
-        Files.ShellNative.UseDarkMenus();
+        Files.ShellNative.ApplyMenuTheme();
+        ThemeManager.Changed += Files.ShellNative.ApplyMenuTheme;
         try
         {
-            var watcher = new FileSystemWatcher(Settings.Folder, "settings.json") { NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size, EnableRaisingEvents = true };
-            var debounce = new DispatcherTimer(TimeSpan.FromMilliseconds(400), DispatcherPriority.Background, (s, _) =>
-            {
-                ((DispatcherTimer)s!).Stop();
-                ThemeManager.Refresh();
-            }, Dispatcher);
-            debounce.Stop();
-            watcher.Changed += (_, _) => Dispatcher.BeginInvoke(() => { debounce.Stop(); debounce.Start(); });
-            _settingsWatcher = watcher;
+            _settingsWatcher = Settings.Watch(Dispatcher, ThemeManager.Refresh);
         }
         catch (Exception ex)
         {

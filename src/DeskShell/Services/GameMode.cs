@@ -28,6 +28,20 @@ public static class GameMode
         }, Dispatcher.CurrentDispatcher);
         _leaveDelay.Stop();
         fullscreen.Changed += OnFullscreenChanged;
+        ApplySettings();
+    }
+
+    public static void ApplySettings()
+    {
+        if (_fullscreen == null) return;
+        if (!App.Settings.GameMode)
+        {
+            _leaveDelay?.Stop();
+            Set(false);
+            return;
+        }
+        if (_fullscreen.ForegroundFullscreen && !Active) Set(true);
+        else if (Active) UpdateDoNotDisturb();
     }
 
     static void OnFullscreenChanged() =>
@@ -53,9 +67,15 @@ public static class GameMode
         var app = _fullscreen?.ForegroundTitle;
         Log.Info(on ? $"Game mode on ({app})" : "Game mode off");
 
-        if (on)
+        UpdateDoNotDisturb();
+        Changed?.Invoke(on);
+    }
+
+    static void UpdateDoNotDisturb()
+    {
+        if (Active && App.Settings.GameModeDoNotDisturb)
         {
-            if (App.Settings.GameModeDoNotDisturb && DoNotDisturb.IsSupported && !DoNotDisturb.IsOn)
+            if (!_weTurnedOnDnd && DoNotDisturb.IsSupported && !DoNotDisturb.IsOn)
                 _weTurnedOnDnd = DoNotDisturb.SetOn(true);
         }
         else if (_weTurnedOnDnd)
@@ -64,14 +84,13 @@ public static class GameMode
             if (DoNotDisturb.IsOn) DoNotDisturb.SetOn(false);
             _weTurnedOnDnd = false;
         }
-
-        Changed?.Invoke(on);
     }
 
     /// <summary>Ends game mode now (e.g. when DeskShell quits), undoing Do Not Disturb if we set it.</summary>
     public static void Stop()
     {
         if (_fullscreen != null) _fullscreen.Changed -= OnFullscreenChanged;
+        _fullscreen = null;
         _leaveDelay?.Stop();
         Set(false);
     }

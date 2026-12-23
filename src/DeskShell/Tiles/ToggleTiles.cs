@@ -8,7 +8,9 @@ public sealed class WifiTile : ToggleTile
 {
     public WifiTile(ShellContext c) : base(c, "", "Wi-Fi")
     {
-        c.Toggles.RadiosChanged += () => Dispatcher.InvokeAsync(OnOpened);
+        void Refresh() => Dispatcher.InvokeAsync(OnOpened);
+        Loaded += (_, _) => c.Toggles.RadiosChanged += Refresh;
+        Unloaded += (_, _) => c.Toggles.RadiosChanged -= Refresh;
     }
 
     public override string Id => "wifi";
@@ -51,7 +53,9 @@ public sealed class BluetoothTile : ToggleTile
 {
     public BluetoothTile(ShellContext c) : base(c, "", "Bluetooth")
     {
-        c.Toggles.RadiosChanged += () => Dispatcher.InvokeAsync(OnOpened);
+        void Refresh() => Dispatcher.InvokeAsync(OnOpened);
+        Loaded += (_, _) => c.Toggles.RadiosChanged += Refresh;
+        Unloaded += (_, _) => c.Toggles.RadiosChanged -= Refresh;
     }
 
     public override string Id => "bluetooth";

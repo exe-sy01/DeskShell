@@ -208,24 +208,20 @@ public sealed class FilesApp : Application
         ThemeManager.Start();
         try
         {
-            var watcher = new FileSystemWatcher(Settings.Folder, "settings.json") { NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size, EnableRaisingEvents = true };
-            var debounce = new DispatcherTimer(TimeSpan.FromMilliseconds(400), DispatcherPriority.Background, (s, _) =>
+            _settingsWatcher = Settings.Watch(Dispatcher, () =>
             {
-                ((DispatcherTimer)s!).Stop();
                 ThemeManager.Refresh();
+                if (Settings.ReadOnly()?.ExplorerStyle is { } layout)
+                    foreach (var window in _windows) window.ApplyLayout(layout);
                 ApplyIndexSetting();
-            }, Dispatcher);
-            debounce.Stop();
-            watcher.Changed += (_, _) => Dispatcher.BeginInvoke(() => { debounce.Stop(); debounce.Start(); });
-            _settingsWatcher = watcher;
+            });
         }
         catch (Exception ex)
         {
             Log.Error("Can't follow theme changes", ex);
         }
-        // Like the island, the explorer is always dark; menus opened from code use these app-wide colours.
-        ThemeManager.Use(Resources);
-        ShellNative.UseDarkMenus();
+        ShellNative.ApplyMenuTheme();
+        ThemeManager.Changed += ShellNative.ApplyMenuTheme;
         FileView.Load();
         ApplyIndexSetting();
         Handle(first);

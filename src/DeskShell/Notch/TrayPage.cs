@@ -24,8 +24,7 @@ sealed class TrayPage(NotchContext c) : NotchPage(c)
     readonly TextBlock _count = UI.Label("", 12.5, brush: UI.Dim);
     readonly WrapPanel _grid = new();
     static readonly Dictionary<string, string> Descriptions = new(StringComparer.OrdinalIgnoreCase);
-    string _shown = "";
-    bool _listening;
+    string? _shown;
 
     protected override UIElement Build()
     {
@@ -37,44 +36,26 @@ sealed class TrayPage(NotchContext c) : NotchPage(c)
         return page;
     }
 
-    /// <summary>
-    /// The icons worth showing. An app that crashed or was ended never takes its icon away, and the taskbar only
-    /// notices when the mouse passes over it; here an icon whose window is gone is dropped at once (for the shell's
-    /// tile too). Hidden icons are left out, and an app that added the same icon twice (e.g. after Explorer
-    /// restarted) shows once.
-    /// </summary>
-    List<NotifyIcon> Icons()
-    {
-        var all = Context.Shell.NotificationArea.TrayIcons;
-        foreach (var dead in all.Where(i => i.HWnd == IntPtr.Zero || !WindowManagement.WmNative.IsWindow(i.HWnd)).ToList())
-        {
-            Log.Info($"Dropping a tray icon whose app has gone: {dead.Title?.Split('\n')[0]} ({dead.Path})");
-            all.Remove(dead);
-        }
-        return all
-            .Where(i => i.Icon != null && !i.IsHidden)
+    // ManagedShell owns the live list. Mutating it from CollectionChanged can abort a tray update.
+    internal static List<NotifyIcon> Icons(ManagedShell.ShellManager shell) =>
+        shell.NotificationArea.TrayIcons
+            .Where(i => i.Icon != null && !i.IsHidden && i.HWnd != IntPtr.Zero && WindowManagement.WmNative.IsWindow(i.HWnd))
             .Reverse() // newest first, so a duplicate keeps its latest copy
             .DistinctBy(i => string.IsNullOrEmpty(i.Path) ? i.HWnd.ToString() : $"{i.Path}\n{i.Title}".ToLowerInvariant())
             .Reverse()
             .OrderByDescending(i => i.IsPinned).ThenBy(i => i.PinOrder)
             .ToList();
-    }
 
     public override void Refresh()
     {
-        if (!_listening)
-        {
-            _listening = true;
-            Context.Shell.NotificationArea.TrayIcons.CollectionChanged += (_, _) => { if (_grid.IsVisible) Tick(); };
-        }
-        _shown = "";
+        _shown = null;
         Tick();
     }
 
     /// <summary>Rebuilds only when icons come, go, or change their picture or text.</summary>
     public override void Tick()
     {
-        var icons = Icons();
+        var icons = Icons(Context.Shell);
         var signature = string.Join("|", icons.Select(i => $"{i.Identifier}:{i.HWnd}:{i.Title}:{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(i.Icon)}"));
         if (signature == _shown) return;
         _shown = signature;

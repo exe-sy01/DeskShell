@@ -280,6 +280,17 @@ public static class DockPins
         Save();
     }
 
+    internal static void ApplyOrder(IReadOnlyList<DockPin> pins)
+    {
+        for (var i = 0; i < pins.Count; i++)
+        {
+            var item = Items.FirstOrDefault(item => ReferenceEquals(item.Pin, pins[i]));
+            if (item == null) continue;
+            var from = Items.IndexOf(item);
+            if (from != i) Items.Move(from, i);
+        }
+    }
+
     static void Save()
     {
         App.Settings.DockPins = Items.Select(i => i.Pin).ToList();

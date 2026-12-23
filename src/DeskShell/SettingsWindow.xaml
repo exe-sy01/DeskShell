@@ -1,7 +1,8 @@
 <Window x:Class="DeskShell.SettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="DeskShell settings" Width="760" Height="860" MinWidth="560" MinHeight="400"
+        xmlns:local="clr-namespace:DeskShell"
+        Title="DeskShell settings" Width="1020" Height="840" MinWidth="790" MinHeight="460"
         WindowStartupLocation="CenterScreen"
         Background="{DynamicResource BgBrush}" Foreground="{DynamicResource TextBrush}" FontFamily="{StaticResource UiFont}" FontSize="13.5"
         UseLayoutRounding="True">
@@ -26,179 +27,523 @@
         <Style x:Key="Row" TargetType="Grid">
             <Setter Property="Margin" Value="0,6" />
         </Style>
+        <Style x:Key="PageTitle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="34" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style x:Key="PageNote" TargetType="TextBlock" BasedOn="{StaticResource Note}">
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="Margin" Value="0,5,0,20" />
+        </Style>
+        <Style x:Key="SettingsCard" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource CardBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource EdgeBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="15" />
+            <Setter Property="Padding" Value="16" />
+        </Style>
+        <Style x:Key="SettingSwitch" TargetType="CheckBox" BasedOn="{StaticResource Switch}">
+            <Setter Property="ContentTemplate">
+                <Setter.Value>
+                    <DataTemplate>
+                        <TextBlock Text="{Binding}" TextWrapping="Wrap" />
+                    </DataTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Opacity" Value="0.5" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="NavButton" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="{DynamicResource TextDimBrush}" />
+            <Setter Property="Margin" Value="0,0,0,5" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Row" CornerRadius="8" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" Padding="9,10">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock x:Name="Glyph" Style="{StaticResource Icon}" Text="{TemplateBinding Tag}" FontSize="15" Width="17" Margin="0,0,8,0" />
+                                <ContentPresenter VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Row" Property="Background" Value="{DynamicResource TileHoverBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Row" Property="Background" Value="{DynamicResource FieldBrush}" />
+                                <Setter TargetName="Glyph" Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource TextDimBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
 
-    <DockPanel>
-        <Border DockPanel.Dock="Bottom" Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource EdgeBrush}" BorderThickness="0,1,0,0" Padding="28,14">
-            <Grid>
-                <Button Style="{StaticResource PillButton}" Tag="&#xE8A5;" Content="Open settings file" HorizontalAlignment="Left" Click="OpenFile_Click" />
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                    <TextBlock x:Name="Status" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center" Margin="0,0,14,0" />
-                    <Button Style="{StaticResource PillButton}" Tag="&#xE711;" Content="Close" Margin="0,0,8,0" Click="Close_Click" />
-                    <Button Style="{StaticResource AccentButton}" Tag="&#xE74E;" Content="Save" Click="Save_Click" />
+    <Grid x:Name="SettingsRoot" Background="{DynamicResource BgBrush}">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="204" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+        <Border Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource EdgeBrush}" BorderThickness="0,0,1,0" Padding="16,24,16,16">
+            <DockPanel>
+                <Button Style="{StaticResource PillButton}" Tag="&#xE8A5;" Content="Open settings file" DockPanel.Dock="Bottom"
+                        HorizontalAlignment="Left" Click="OpenFile_Click" />
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="4,0,0,22">
+                        <Border Width="37" Height="37" CornerRadius="10" Background="{DynamicResource AccentBrush}">
+                            <TextBlock Style="{StaticResource Icon}" Text="&#xE7F4;" Foreground="{DynamicResource OnAccentBrush}" />
+                        </Border>
+                        <StackPanel Margin="11,0,0,0" VerticalAlignment="Center">
+                            <TextBlock Text="DeskShell" FontSize="17" FontWeight="SemiBold" />
+                            <TextBlock Text="Settings" FontSize="12" Foreground="{DynamicResource TextDimBrush}" />
+                        </StackPanel>
+                    </StackPanel>
+                    <RadioButton x:Name="AppearanceNav" Style="{StaticResource NavButton}" GroupName="SettingsPages" Tag="&#xE790;" Content="Appearance" Checked="Navigate" />
+                    <RadioButton x:Name="BarsNav" Style="{StaticResource NavButton}" GroupName="SettingsPages" Tag="&#xE7F4;" Content="Bars and layout" Checked="Navigate" />
+                    <RadioButton x:Name="ClockNav" Style="{StaticResource NavButton}" GroupName="SettingsPages" Tag="&#xE917;" Content="Clock notch" Checked="Navigate" />
+                    <RadioButton x:Name="DockNav" Style="{StaticResource NavButton}" GroupName="SettingsPages" Tag="&#xECAA;" Content="Dock" Checked="Navigate" />
+                    <RadioButton x:Name="ExplorerNav" Style="{StaticResource NavButton}" GroupName="SettingsPages" Tag="&#xE8B7;" Content="Explorer" Checked="Navigate" />
+                    <RadioButton x:Name="WindowsNav" Style="{StaticResource NavButton}" GroupName="SettingsPages" Tag="&#xE7C4;" Content="Windows" Checked="Navigate" />
+                    <RadioButton x:Name="GeneralNav" Style="{StaticResource NavButton}" GroupName="SettingsPages" Tag="&#xE713;" Content="General" Checked="Navigate" />
                 </StackPanel>
-            </Grid>
+                </ScrollViewer>
+            </DockPanel>
         </Border>
 
-        <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="28,4,22,28">
-            <StackPanel MaxWidth="680" HorizontalAlignment="Left">
+        <DockPanel Grid.Column="1">
+            <Border DockPanel.Dock="Bottom" Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource EdgeBrush}" BorderThickness="0,1,0,0" Padding="24,12">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                        <Button Style="{StaticResource PillButton}" Tag="&#xE711;" Content="Close" Margin="0,0,8,0" Click="Close_Click" />
+                        <Button Style="{StaticResource AccentButton}" Tag="&#xE74E;" Content="Save changes" Click="Save_Click" />
+                    </StackPanel>
+                    <TextBlock x:Name="Status" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap"
+                               Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
+                </DockPanel>
+            </Border>
 
-                <TextBlock Style="{StaticResource Section}" Text="Theme" Margin="0,16,0,4" />
-                <TextBlock Style="{StaticResource Note}" Text="One look for the notch, app drawer, shell, File Explorer, Task Manager and this window. Pick a starting point, then change any colour you like: changes show straight away, and stay once you press Save." />
-                <WrapPanel x:Name="ThemePresets" Margin="0,0,0,6" />
-                <CheckBox x:Name="ThemeWindowsAccent" Style="{StaticResource Switch}" Content="Use Windows' accent colour" Margin="0,4,0,10" Click="ThemeWindowsAccent_Click" />
-                <StackPanel x:Name="ThemeColours" />
-                <Button Style="{StaticResource PillButton}" Tag="&#xE72C;" Content="Back to the preset's colours" HorizontalAlignment="Left" Margin="0,10,0,0" Click="ResetTheme_Click" />
-
-                <TextBlock Style="{StaticResource Section}" Text="General" />
-                <TextBlock Style="{StaticResource Note}" Text="Hotkeys are written like Alt+Space, Ctrl+Alt+Up or Win+Shift+S. A hotkey another app already uses won't work; DeskShell's log says which." />
-                <CheckBox x:Name="StartWithWindows" Style="{StaticResource Switch}" Content="Start DeskShell when I sign in to Windows" Margin="0,4,0,10" />
-                <CheckBox x:Name="WinKeyOpensDrawer" Style="{StaticResource Switch}" Content="Windows key opens the app drawer instead of the Start menu" Margin="0,0,0,10" />
-                <CheckBox x:Name="UseDeskShellTaskManager" Style="{StaticResource Switch}" Margin="0,0,0,10"
-                          Content="Use DeskShell's Task Manager for Ctrl+Shift+Esc (off: Windows' Task Manager)" />
-                <CheckBox x:Name="UseDeskShellFiles" Style="{StaticResource Switch}" Margin="0,0,0,10"
-                          Content="Use DeskShell's file explorer for Win+E and DeskShell's folders (off: Windows' File Explorer)" />
-                <CheckBox x:Name="OpenAllFoldersInDeskShell" Style="{StaticResource Switch}" Margin="0,0,0,10"
-                          IsEnabled="{Binding IsChecked, ElementName=UseDeskShellFiles}"
-                          Content="Open every folder in DeskShell's file explorer, from the desktop and other apps too" />
-                <CheckBox x:Name="UseDeskShellTerminal" Style="{StaticResource Switch}" Margin="0,0,0,10"
-                          Content="Use DeskShell's terminal for Tools, the app drawer and Open in Terminal (off: Windows Terminal)" />
-                <CheckBox x:Name="SageOn" Style="{StaticResource Switch}" Margin="0,0,0,10"
-                          Content="Sage (PCAssistant): a notch tab, voice pop-ups and approvals when it's installed (off: DeskShell leaves it alone)" />
-                <CheckBox x:Name="FileSearch" Style="{StaticResource Switch}" Margin="0,0,0,4"
-                          Content="Search files: index every file and folder name on the NTFS drives, found as you type" />
-                <TextBlock Style="{StaticResource Note}" Margin="52,0,0,10"
-                           Text="Needs no admin rights. Kept up to date from each drive's change journal, paused in games. Off deletes the index." />
-                <Grid Style="{StaticResource Row}">
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="220" /><ColumnDefinition Width="220" /></Grid.ColumnDefinitions>
-                    <TextBlock Style="{StaticResource Label}" Text="Search files" />
-                    <TextBox x:Name="SearchHotkey" Grid.Column="1" Style="{StaticResource Field}" />
-                </Grid>
-                <Grid Style="{StaticResource Row}">
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="220" /><ColumnDefinition Width="220" /></Grid.ColumnDefinitions>
-                    <TextBlock Style="{StaticResource Label}" Text="Open the shell" />
-                    <TextBox x:Name="ShellHotkey" Grid.Column="1" Style="{StaticResource Field}" />
-                </Grid>
-                <Grid Style="{StaticResource Row}">
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="220" /><ColumnDefinition Width="220" /></Grid.ColumnDefinitions>
-                    <TextBlock Style="{StaticResource Label}" Text="Open the app drawer" />
-                    <TextBox x:Name="AppDrawerHotkey" Grid.Column="1" Style="{StaticResource Field}" />
-                </Grid>
-                <Grid Style="{StaticResource Row}">
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="220" /><ColumnDefinition Width="220" /></Grid.ColumnDefinitions>
-                    <TextBlock Style="{StaticResource Label}" Text="Show all windows" />
-                    <TextBox x:Name="OverviewHotkey" Grid.Column="1" Style="{StaticResource Field}" />
-                </Grid>
-                <Grid Style="{StaticResource Row}">
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="220" /><ColumnDefinition Width="220" /></Grid.ColumnDefinitions>
-                    <TextBlock Style="{StaticResource Label}" Text="Quit DeskShell" />
-                    <TextBox x:Name="QuitHotkey" Grid.Column="1" Style="{StaticResource Field}" />
-                </Grid>
-
-                <TextBlock Style="{StaticResource Section}" Text="Install and updates" />
-                <TextBlock x:Name="InstallNote" Style="{StaticResource Note}" />
-                <Button x:Name="InstallButton" Style="{StaticResource PillButton}" Tag="&#xE896;" Content="Install DeskShell" HorizontalAlignment="Left"
-                        Margin="0,0,0,10" Click="Install_Click" />
-                <Grid Style="{StaticResource Row}">
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="220" /><ColumnDefinition Width="220" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                    <TextBlock Style="{StaticResource Label}" Text="Update from GitHub repo" ToolTip="owner/name, e.g. simon/deskshell. Its latest release needs a .zip of DeskShell attached." />
-                    <TextBox x:Name="UpdateRepo" Grid.Column="1" Style="{StaticResource Field}" />
-                    <Button Grid.Column="2" Style="{StaticResource PillButton}" Tag="&#xE72C;" Content="Check now" Margin="10,0,0,0" Click="CheckUpdates_Click" />
-                </Grid>
-                <TextBlock x:Name="UpdateStatus" Style="{StaticResource Note}" Margin="0,4,0,0" />
-
-                <TextBlock Style="{StaticResource Section}" Text="Games" />
-                <TextBlock Style="{StaticResource Note}" Text="Game mode starts when something runs fullscreen: DeskShell hides, pauses its background checks and frees memory until you leave the game." />
-                <CheckBox x:Name="GameModeOn" Style="{StaticResource Switch}" Content="Game mode" Margin="0,4,0,8" />
-                <CheckBox x:Name="GameModeDnd" Style="{StaticResource Switch}" Content="Turn on Do Not Disturb during games (if it isn't on already)" Margin="0,4,0,4" />
-
-                <TextBlock Style="{StaticResource Section}" Text="Island" />
-                <TextBlock Style="{StaticResource Note}" Text="The pill at the top of the screen. ‹ › or the mouse wheel flip between notifications, music, open windows and pinned programs; double-click it to open the shell." />
-                <CheckBox x:Name="ShowIsland" Style="{StaticResource Switch}" Margin="0,4,0,8" Content="Show the island" />
-                <CheckBox x:Name="UseNotch" Style="{StaticResource Switch}" Margin="0,4,0,8" IsEnabled="{Binding IsChecked, ElementName=ShowIsland}"
-                          Content="Notch look: a small clock that opens Home when you rest the mouse on it (off: the classic pill with pages)" />
-                <CheckBox x:Name="HideWindowsBanners" Style="{StaticResource Switch}" Margin="0,4,0,8" IsEnabled="{Binding IsChecked, ElementName=UseNotch}"
-                          Content="Notifications pop up only in the notch: switch off Windows' own banners for every app while DeskShell runs" />
-                <CheckBox x:Name="SongPopups" Style="{StaticResource Switch}" Margin="0,4,0,8" IsEnabled="{Binding IsChecked, ElementName=UseNotch}"
-                          Content="When a new song starts, show it in the notch with back, play/pause and next" />
-                <CheckBox x:Name="IslandOnAllMonitors" Style="{StaticResource Switch}" Margin="0,4,0,8" IsEnabled="{Binding IsChecked, ElementName=ShowIsland}"
-                          Content="An island on every monitor, each showing its own windows (off: main monitor only)" />
-                <CheckBox x:Name="IslandReserveSpace" Style="{StaticResource Switch}" Margin="0,4,0,8" IsEnabled="{Binding IsChecked, ElementName=ShowIsland}"
-                          Content="Keep maximised windows below the island" />
-                <CheckBox x:Name="IslandAppsButton" Style="{StaticResource Switch}" Margin="0,4,0,8" IsEnabled="{Binding IsChecked, ElementName=ShowIsland}"
-                          Content="All-apps button on the island" />
-                <CheckBox x:Name="IslandDiscordMessages" Style="{StaticResource Switch}" Margin="0,4,0,8" IsEnabled="{Binding IsChecked, ElementName=ShowIsland}"
-                          Content="Show Discord DMs and mentions as notifications" />
-                <TextBlock Style="{StaticResource Note}" Margin="0,8,0,6"
-                           Text="Its size, look, pages and animations are designed in Island Workshop: press &quot;Copy settings&quot; there, then paste them here." />
-                <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
-                    <Button Style="{StaticResource PillButton}" Tag="&#xE77F;" Content="Paste from Island Workshop" Click="PasteIsland_Click" />
-                    <TextBlock x:Name="IslandImportStatus" Style="{StaticResource Note}" VerticalAlignment="Center" Margin="12,0,0,0" />
-                </StackPanel>
-
-                <TextBlock Style="{StaticResource Section}" Text="Claude Code" />
-                <TextBlock Style="{StaticResource Note}" Text="Connecting adds DeskShell to Claude Code's hooks in %USERPROFILE%\.claude\settings.json (a backup copy is saved next to it first). Your sessions from the desktop app, terminals and IDEs then show in the notch's Claude tab, the pet follows what they're doing, and requests to allow something pop up in the notch. If you don't answer there within 45 seconds, Claude asks in its own window as usual." />
-                <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
-                    <Button x:Name="ClaudeConnect" Style="{StaticResource PillButton}" Tag="&#xE71B;" Click="ClaudeConnect_Click" />
-                    <TextBlock x:Name="ClaudeStatus" Style="{StaticResource Note}" VerticalAlignment="Center" Margin="12,0,0,0" />
-                </StackPanel>
-
-                <TextBlock Style="{StaticResource Section}" Text="Windows taskbar" />
-                <CheckBox x:Name="ShowWindowsTaskbar" Style="{StaticResource Switch}" Margin="0,4,0,8"
-                          Content="Show the Windows taskbar, with the tray icons, alongside the island" />
-
-                <TextBlock Style="{StaticResource Section}" Text="Dock" />
-                <CheckBox x:Name="ShowDock" Style="{StaticResource Switch}" Margin="0,4,0,10"
-                          Content="Show the dock at the bottom of the screen (the island replaces it)" />
-                <CheckBox x:Name="DockOnAllMonitors" Style="{StaticResource Switch}" Margin="0,4,0,10" IsEnabled="{Binding IsChecked, ElementName=ShowDock}"
-                          Content="A dock on every monitor, each showing its own windows" />
-                <Grid Style="{StaticResource Row}">
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="220" /><ColumnDefinition Width="100" /></Grid.ColumnDefinitions>
-                    <TextBlock Style="{StaticResource Label}" Text="Space reserved for the dock" />
-                    <TextBox x:Name="DockHeight" Grid.Column="1" Style="{StaticResource Field}" />
-                </Grid>
-
-                <TextBlock Style="{StaticResource Section}" Text="Weather" />
-                <TextBlock Style="{StaticResource Note}" Text="Type your city to see its weather. Weather comes from Open-Meteo; DeskShell never asks Windows for your location." />
-                <Grid Style="{StaticResource Row}">
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="220" /><ColumnDefinition Width="220" /></Grid.ColumnDefinitions>
-                    <TextBlock Style="{StaticResource Label}" Text="City" />
-                    <TextBox x:Name="WeatherCity" Grid.Column="1" Style="{StaticResource Field}" />
-                </Grid>
-                <CheckBox x:Name="Fahrenheit" Style="{StaticResource Switch}" Content="Show temperatures in °F" Margin="0,8,0,0" />
-
-                <TextBlock Style="{StaticResource Section}" Text="Windows" />
-                <CheckBox x:Name="CustomAltTab" Style="{StaticResource Switch}" Margin="0,4,0,4"
-                          Content="Use DeskShell's Alt+Tab (Windows' own is used during fullscreen games)" />
-                <CheckBox x:Name="RestoreWindowPositions" Style="{StaticResource Switch}" Margin="0,8,0,4"
-                          Content="Reopen apps where they were last time" />
-                <CheckBox x:Name="ActiveWindowBorder" Style="{StaticResource Switch}" Margin="0,8,0,4"
-                          Content="Colour the border of the window you're using" />
-                <Grid Style="{StaticResource Row}" Margin="52,2,0,6">
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="168" /><ColumnDefinition Width="120" /></Grid.ColumnDefinitions>
-                    <TextBlock Style="{StaticResource Label}" Text="Border colour" />
-                    <TextBox x:Name="BorderColor" Grid.Column="1" Style="{StaticResource Field}" />
-                </Grid>
-
-                <TextBlock Style="{StaticResource Section}" Text="Snap zones" />
-                <TextBlock Style="{StaticResource Note}" Text="Hold Shift while dragging a window, then drop it on a zone. Each monitor has its own layout." />
-                <CheckBox x:Name="SnapZones" Style="{StaticResource Switch}" Content="Snap zones on" Margin="0,4,0,8" />
-                <Grid Style="{StaticResource Row}">
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="220" /><ColumnDefinition Width="100" /></Grid.ColumnDefinitions>
-                    <TextBlock Style="{StaticResource Label}" Text="Gap between windows (px)" />
-                    <TextBox x:Name="ZoneGap" Grid.Column="1" Style="{StaticResource Field}" />
-                </Grid>
-                <StackPanel x:Name="MonitorLayouts" Margin="0,8,0,0" />
-
-                <TextBlock Style="{StaticResource Section}" Text="App rules" />
-                <TextBlock x:Name="RulesNote" Style="{StaticResource Note}" />
-                <StackPanel x:Name="Rules" />
-                <Button Style="{StaticResource PillButton}" Tag="&#xE710;" Content="Add rule" HorizontalAlignment="Left" Margin="0,8,0,0" Click="AddRule_Click" />
-
-                <TextBlock Style="{StaticResource Section}" Text="Shell tiles" />
-                <TextBlock Style="{StaticResource Note}" Text="Use Customise in the shell to move, resize, add and remove tiles." />
-                <Button Style="{StaticResource PillButton}" Tag="&#xE72C;" Content="Reset tiles to the default layout" HorizontalAlignment="Left" Click="ResetTiles_Click" />
+            <StackPanel DockPanel.Dock="Top" Margin="28,20,28,0" Visibility="{Binding Visibility, ElementName=ClockPage}">
+                <DockPanel Margin="0,0,0,12">
+                    <TextBlock DockPanel.Dock="Right" x:Name="FaceDimensions" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center" />
+                    <TextBlock Style="{StaticResource PageTitle}" Text="Clock notch" />
+                </DockPanel>
+                <Border x:Name="ClockPreview" Background="{DynamicResource RaisedBrush}" Height="84" ClipToBounds="True" CornerRadius="9"
+                        BorderThickness="1" BorderBrush="{DynamicResource EdgeBrush}">
+                    <Canvas x:Name="FaceCanvas" HorizontalAlignment="Center" VerticalAlignment="Top" IsHitTestVisible="False" />
+                </Border>
             </StackPanel>
-        </ScrollViewer>
-    </DockPanel>
+            <ScrollViewer x:Name="PageScroll" VerticalScrollBarVisibility="Auto" Padding="28,22,24,28">
+                <Grid MaxWidth="850">
+                    <StackPanel x:Name="AppearancePage">
+                        <TextBlock Style="{StaticResource PageTitle}" Text="Appearance" />
+                        <TextBlock Style="{StaticResource PageNote}" Text="Choose a palette for DeskShell, then fine-tune individual colours." />
+
+                        <Border Style="{StaticResource SettingsCard}" Margin="0,0,0,20">
+                            <StackPanel>
+                                <TextBlock Text="Theme preview" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,12" />
+                                <Border x:Name="PalettePreview" CornerRadius="12" BorderThickness="1" BorderBrush="{DynamicResource EdgeBrush}" Background="{DynamicResource BgBrush}"
+                                        TextElement.Foreground="{DynamicResource TextBrush}" Padding="18">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                        <StackPanel VerticalAlignment="Center" Margin="0,0,14,0">
+                                            <TextBlock x:Name="PreviewTitle" FontSize="23" FontWeight="SemiBold" />
+                                            <TextBlock Text="Changes apply when you save." TextWrapping="Wrap" Foreground="{DynamicResource TextDimBrush}" Margin="0,4,0,0" />
+                                        </StackPanel>
+                                        <Border Grid.Column="1" CornerRadius="12" BorderThickness="1" BorderBrush="{DynamicResource EdgeBrush}" Background="{DynamicResource CardBrush}" Padding="10">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Border Width="36" Height="36" CornerRadius="9" Background="{DynamicResource FieldBrush}" Margin="0,0,6,0">
+                                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE7C4;" />
+                                                </Border>
+                                                <Border Width="36" Height="36" CornerRadius="9" Background="{DynamicResource FieldBrush}" Margin="0,0,6,0">
+                                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE189;" />
+                                                </Border>
+                                                <Border Width="36" Height="36" CornerRadius="9" Background="{DynamicResource AccentBrush}">
+                                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE790;" Foreground="{DynamicResource OnAccentBrush}" />
+                                                </Border>
+                                            </StackPanel>
+                                        </Border>
+                                    </Grid>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+
+                        <TextBlock Style="{StaticResource Section}" Text="Theme presets" Margin="0,0,0,8" />
+                        <WrapPanel x:Name="ThemePresets" Margin="0,0,0,8" />
+                        <Border Style="{StaticResource SettingsCard}">
+                            <StackPanel>
+                                <TextBlock Text="Custom colours" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,12" />
+                                <CheckBox x:Name="ThemeWindowsAccent" Style="{StaticResource SettingSwitch}" Content="Use the Windows accent colour" Margin="0,0,0,12" Click="ThemeWindowsAccent_Click" />
+                                <StackPanel x:Name="ThemeColours" />
+                                <TextBlock x:Name="ThemeContrast" Style="{StaticResource Note}" Margin="0,8,0,0" Visibility="Collapsed" />
+                                <Button Style="{StaticResource PillButton}" Tag="&#xE72C;" Content="Reset custom colours" HorizontalAlignment="Left" Margin="0,12,0,0" Click="ResetTheme_Click" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                    <StackPanel x:Name="BarsPage" Visibility="Collapsed">
+                        <TextBlock Style="{StaticResource PageTitle}" Text="Bars and layout" />
+                        <TextBlock Style="{StaticResource PageNote}" Text="Arrange the tabs and pages on your desktop." />
+                        <Border Style="{StaticResource SettingsCard}" Margin="0,0,0,12">
+                            <local:BarOrderEditor x:Name="NotchOrder" />
+                        </Border>
+                        <Border Style="{StaticResource SettingsCard}" Margin="0,0,0,12">
+                            <local:BarOrderEditor x:Name="IslandOrder" />
+                        </Border>
+                        <TextBlock Style="{StaticResource Section}" Text="Island" />
+                        <TextBlock Style="{StaticResource Note}" Text="Choose the clock notch or the classic island for the top of your screen." />
+                        <CheckBox x:Name="ShowIsland" Style="{StaticResource SettingSwitch}" Margin="0,4,0,8" Content="Show the island" />
+                        <CheckBox x:Name="UseNotch" Style="{StaticResource SettingSwitch}" Margin="0,4,0,8" IsEnabled="{Binding IsChecked, ElementName=ShowIsland}"
+                                  Content="Notch look: a small clock that opens Home when you rest the mouse on it (off: the classic pill with pages)" />
+                        <Button Style="{StaticResource PillButton}" Tag="&#xE917;" Content="Customise clock notch" HorizontalAlignment="Left" Margin="0,0,0,10" Click="ClockSettings_Click" />
+                        <CheckBox x:Name="HideWindowsBanners" Style="{StaticResource SettingSwitch}" Margin="0,4,0,8" IsEnabled="{Binding IsChecked, ElementName=UseNotch}"
+                                  Content="Notifications pop up only in the notch: switch off Windows' own banners for every app while DeskShell runs" />
+                        <CheckBox x:Name="SongPopups" Style="{StaticResource SettingSwitch}" Margin="0,4,0,8" IsEnabled="{Binding IsChecked, ElementName=UseNotch}"
+                                  Content="When a new song starts, show it in the notch with back, play/pause and next" />
+                        <CheckBox x:Name="IslandOnAllMonitors" Style="{StaticResource SettingSwitch}" Margin="0,4,0,8" IsEnabled="{Binding IsChecked, ElementName=ShowIsland}"
+                                  Content="An island on every monitor, each showing its own windows (off: main monitor only)" />
+                        <CheckBox x:Name="IslandReserveSpace" Style="{StaticResource SettingSwitch}" Margin="0,4,0,8" IsEnabled="{Binding IsChecked, ElementName=ShowIsland}"
+                                  Content="Keep maximised windows below the island" />
+                        <CheckBox x:Name="IslandAppsButton" Style="{StaticResource SettingSwitch}" Margin="0,4,0,8" IsEnabled="{Binding IsChecked, ElementName=ShowIsland}"
+                                  Content="All-apps button on the island" />
+                        <CheckBox x:Name="IslandDiscordMessages" Style="{StaticResource SettingSwitch}" Margin="0,4,0,8" IsEnabled="{Binding IsChecked, ElementName=ShowIsland}"
+                                  Content="Show Discord DMs and mentions as notifications" />
+                        <TextBlock Style="{StaticResource Note}" Margin="0,8,0,6"
+                                   Text="Import sizes, animations and other options from Island Workshop." />
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                            <Button Style="{StaticResource PillButton}" Tag="&#xE77F;" Content="Paste from Island Workshop" Click="PasteIsland_Click" />
+                            <TextBlock x:Name="IslandImportStatus" Style="{StaticResource Note}" VerticalAlignment="Center" Margin="12,0,0,0" />
+                        </StackPanel>
+
+                        <TextBlock Style="{StaticResource Section}" Text="Windows taskbar" />
+                        <CheckBox x:Name="ShowWindowsTaskbar" Style="{StaticResource SettingSwitch}" Margin="0,4,0,8"
+                                  Content="Show the Windows taskbar, with the tray icons, alongside the island" />
+
+                    </StackPanel>
+                    <StackPanel x:Name="ClockPage" Visibility="Collapsed">
+                        <TextBlock x:Name="FaceDisabledHint" Style="{StaticResource Note}" Text="To see the clock on your desktop, turn on the island and notch look under Bars and layout." />
+                        <TextBlock Style="{StaticResource Note}" Text="Choose a starting point or adjust your current clock. The preview shows its actual size." />
+                        <WrapPanel>
+                            <Button Style="{StaticResource PillButton}" Tag="&#xE917;" Content="Classic" CommandParameter="classic" Margin="0,0,8,4" Click="ClockPreset_Click" />
+                            <Button Style="{StaticResource PillButton}" Tag="&#xE738;" Content="Minimal" CommandParameter="minimal" Margin="0,0,8,4" Click="ClockPreset_Click" />
+                            <Button Style="{StaticResource PillButton}" Tag="&#xE8EF;" Content="Digital" CommandParameter="digital" Margin="0,0,8,4" Click="ClockPreset_Click" />
+                            <Button Style="{StaticResource PillButton}" Tag="&#xE787;" Content="Calendar" CommandParameter="calendar" Margin="0,0,8,4" Click="ClockPreset_Click" />
+                        </WrapPanel>
+                        <DockPanel Margin="0,16,0,4">
+                            <CheckBox x:Name="FaceGlow" DockPanel.Dock="Right" Style="{StaticResource SettingSwitch}" Content="Show glow" VerticalAlignment="Center" />
+                            <TextBlock Style="{StaticResource Section}" Margin="0" Text="Edge glow" />
+                        </DockPanel>
+                        <StackPanel IsEnabled="{Binding IsChecked, ElementName=FaceGlow}">
+                            <Grid Style="{StaticResource Row}">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="164"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <TextBlock Style="{StaticResource Label}" Text="Animation" />
+                                <ComboBox x:Name="FaceAnimation" Grid.Column="1" Style="{StaticResource Choices}" SelectedValuePath="Tag" AutomationProperties.Name="Glow animation">
+                                    <ComboBoxItem Tag="steady" Content="Steady" />
+                                    <ComboBoxItem Tag="breathing" Content="Breathing" />
+                                    <ComboBoxItem Tag="laser" Content="Laser swipe" />
+                                    <ComboBoxItem Tag="scanner" Content="Scanner" />
+                                    <ComboBoxItem Tag="ripple" Content="Ripple" />
+                                    <ComboBoxItem Tag="aurora" Content="Aurora" />
+                                    <ComboBoxItem Tag="heartbeat" Content="Heartbeat" />
+                                </ComboBox>
+                                <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="12,0,0,0">
+                                    <Button x:Name="FaceSwatch" Style="{StaticResource GhostButton}" Click="FaceSwatch_Click" ToolTip="Choose glow colour" AutomationProperties.Name="Choose glow colour">
+                                        <Border x:Name="FaceColourChip" Width="26" Height="26" CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource EdgeBrush}" />
+                                    </Button>
+                                    <TextBox x:Name="FaceColour" Width="104" Style="{StaticResource Field}" Margin="6,0,0,0" AutomationProperties.Name="Glow colour" />
+                                </StackPanel>
+                            </Grid>
+                            <Grid x:Name="FaceSpeedRow" Style="{StaticResource Row}">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="164"/><ColumnDefinition Width="*"/><ColumnDefinition Width="62"/></Grid.ColumnDefinitions>
+                                <TextBlock Style="{StaticResource Label}" Text="Animation speed" />
+                                <Slider x:Name="FaceSpeed" Grid.Column="1" Style="{StaticResource FlatSlider}" AutomationProperties.Name="Animation speed"
+                                        Minimum="0.5" Maximum="2" TickFrequency="0.25" SmallChange="0.25" LargeChange="0.5" IsSnapToTickEnabled="True" />
+                                <TextBlock Grid.Column="2" Style="{StaticResource Label}" HorizontalAlignment="Right" Text="{Binding Value, ElementName=FaceSpeed, StringFormat={}{0:0.##}×}" />
+                            </Grid>
+                            <TextBlock x:Name="MotionHint" Style="{StaticResource Note}" Visibility="Collapsed" Text="Windows animation effects are off. The glow will stay steady." />
+                        </StackPanel>
+                        <TextBlock Style="{StaticResource Section}" Margin="0,16,0,4" Text="Shape" />
+                        <Grid Style="{StaticResource Row}">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="164"/><ColumnDefinition Width="*"/><ColumnDefinition Width="54"/></Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource Label}" Text="Width" />
+                            <Slider x:Name="FaceWidth" Grid.Column="1" Style="{StaticResource FlatSlider}" AutomationProperties.Name="Width"
+                                    Minimum="112" Maximum="380" TickFrequency="2" IsSnapToTickEnabled="True" />
+                            <TextBlock Grid.Column="2" Style="{StaticResource Label}" HorizontalAlignment="Right" Text="{Binding Value, ElementName=FaceWidth, StringFormat={}{0:0}}" />
+                        </Grid>
+                        <Grid Style="{StaticResource Row}">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="164"/><ColumnDefinition Width="*"/><ColumnDefinition Width="54"/></Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource Label}" Text="Height" />
+                            <Slider x:Name="FaceHeight" Grid.Column="1" Style="{StaticResource FlatSlider}" AutomationProperties.Name="Height"
+                                    Minimum="28" Maximum="60" TickFrequency="2" IsSnapToTickEnabled="True" />
+                            <TextBlock Grid.Column="2" Style="{StaticResource Label}" HorizontalAlignment="Right" Text="{Binding Value, ElementName=FaceHeight, StringFormat={}{0:0}}" />
+                        </Grid>
+                        <Grid Style="{StaticResource Row}">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="164"/><ColumnDefinition Width="*"/><ColumnDefinition Width="54"/></Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource Label}" Text="Corner radius" />
+                            <Slider x:Name="FaceRadius" Grid.Column="1" Style="{StaticResource FlatSlider}" AutomationProperties.Name="Corner radius"
+                                    Minimum="0" Maximum="30" TickFrequency="1" IsSnapToTickEnabled="True" />
+                            <TextBlock Grid.Column="2" Style="{StaticResource Label}" HorizontalAlignment="Right" Text="{Binding Value, ElementName=FaceRadius, StringFormat={}{0:0}}" />
+                        </Grid>
+                        <TextBlock Style="{StaticResource Section}" Margin="0,16,0,4" Text="Clock" />
+                        <Grid Style="{StaticResource Row}">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="164"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource Label}" Text="Typeface" />
+                            <ComboBox x:Name="FaceFont" Grid.Column="1" Style="{StaticResource Choices}" SelectedValuePath="Tag" AutomationProperties.Name="Typeface">
+                                <ComboBoxItem Tag="system" Content="Segoe UI" />
+                                <ComboBoxItem Tag="mono" Content="Consolas" FontFamily="Consolas" />
+                                <ComboBoxItem Tag="serif" Content="Georgia" FontFamily="Georgia" />
+                            </ComboBox>
+                        </Grid>
+                        <Grid Style="{StaticResource Row}">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="164"/><ColumnDefinition Width="*"/><ColumnDefinition Width="54"/></Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource Label}" Text="Text size" />
+                            <Slider x:Name="FaceSize" Grid.Column="1" Style="{StaticResource FlatSlider}" AutomationProperties.Name="Text size"
+                                    Minimum="11" Maximum="24" TickFrequency="0.5" IsSnapToTickEnabled="True" />
+                            <TextBlock Grid.Column="2" Style="{StaticResource Label}" HorizontalAlignment="Right" Text="{Binding Value, ElementName=FaceSize, StringFormat={}{0:0.#}}" />
+                        </Grid>
+                        <UniformGrid Columns="2" Margin="0,4,0,0">
+                            <CheckBox x:Name="FaceBold" Style="{StaticResource SettingSwitch}" Content="Bold time" Margin="0,5,6,5" />
+                            <CheckBox x:Name="FaceCentre" Style="{StaticResource SettingSwitch}" Content="Centre the time" Margin="0,5,6,5" />
+                            <CheckBox x:Name="FaceTwelve" Style="{StaticResource SettingSwitch}" Content="12-hour clock" Margin="0,5,6,5" />
+                            <CheckBox x:Name="FaceSeconds" Style="{StaticResource SettingSwitch}" Content="Show seconds" Margin="0,5,6,5" />
+                            <CheckBox x:Name="FaceDate" Style="{StaticResource SettingSwitch}" Content="Date below the time" Margin="0,5,6,5" />
+                            <CheckBox x:Name="FaceAccent" Style="{StaticResource SettingSwitch}" Content="Use the theme accent for time" Margin="0,5,6,5" />
+                            <CheckBox x:Name="FacePet" Style="{StaticResource SettingSwitch}" Content="Show the pet" Margin="0,5,6,5" />
+                            <CheckBox x:Name="FaceActivity" Style="{StaticResource SettingSwitch}" Content="Music, timer and call indicators" Margin="0,5,6,5" />
+                        </UniformGrid>
+                        <TextBlock Style="{StaticResource Section}" Margin="0,16,0,4" Text="Open on hover" />
+                        <Grid Style="{StaticResource Row}">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="164"/><ColumnDefinition Width="*"/><ColumnDefinition Width="54"/></Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource Label}" Text="Delay (ms)" />
+                            <Slider x:Name="FaceDelay" Grid.Column="1" Style="{StaticResource FlatSlider}" AutomationProperties.Name="Delay (ms)"
+                                    Minimum="0" Maximum="2000" TickFrequency="50" IsSnapToTickEnabled="True" />
+                            <TextBlock Grid.Column="2" Style="{StaticResource Label}" HorizontalAlignment="Right" Text="{Binding Value, ElementName=FaceDelay, StringFormat={}{0:0}}" />
+                        </Grid>
+                    </StackPanel>
+                    <StackPanel x:Name="DockPage" Visibility="Collapsed">
+                        <TextBlock Style="{StaticResource PageTitle}" Text="Dock" />
+                        <TextBlock Style="{StaticResource PageNote}" Text="Choose which apps and system controls appear along the bottom of your desktop." />
+                        <CheckBox x:Name="ShowDock" Style="{StaticResource SettingSwitch}" Margin="0,4,0,10"
+                                  Content="Show the dock at the bottom of the screen" />
+                        <CheckBox x:Name="DockOnAllMonitors" Style="{StaticResource SettingSwitch}" Margin="0,4,0,10" IsEnabled="{Binding IsChecked, ElementName=ShowDock}"
+                                  Content="A dock on every monitor, each showing its own windows" />
+                        <Grid Style="{StaticResource Row}">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="180"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource Label}" Text="Dock visibility" />
+                            <ComboBox x:Name="DockVisibility" Style="{StaticResource Choices}" Grid.Column="1" AutomationProperties.Name="Dock visibility">
+                                <ComboBoxItem Content="Keep visible" />
+                                <ComboBoxItem Content="Auto-hide when maximised" />
+                                <ComboBoxItem Content="Always auto-hide" />
+                            </ComboBox>
+                        </Grid>
+                        <StackPanel Margin="0,0,0,10">
+                            <StackPanel.Style>
+                                <Style TargetType="StackPanel">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding SelectedIndex, ElementName=DockVisibility}" Value="0">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </StackPanel.Style>
+                            <Grid Style="{StaticResource Row}">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="180"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                <TextBlock Style="{StaticResource Label}" Text="Reveal area" />
+                                <ComboBox x:Name="DockRevealZone" Style="{StaticResource Choices}" Grid.Column="1" SelectedValuePath="Tag" AutomationProperties.Name="Reveal area">
+                                    <ComboBoxItem Tag="edge" Content="Entire bottom edge" />
+                                    <ComboBoxItem Tag="left" Content="Bottom left third" />
+                                    <ComboBoxItem Tag="centre" Content="Bottom centre third" />
+                                    <ComboBoxItem Tag="right" Content="Bottom right third" />
+                                </ComboBox>
+                            </Grid>
+                            <TextBlock Style="{StaticResource Note}" Text="Move the pointer to that part of the bottom edge to reveal the dock. It fades away when you leave." />
+                        </StackPanel>
+                        <CheckBox x:Name="DockTitles" Style="{StaticResource SettingSwitch}" Margin="0,4,0,10" Content="Show window titles alongside icons" />
+                        <Grid Style="{StaticResource Row}">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="180"/><ColumnDefinition Width="*"/><ColumnDefinition Width="56"/></Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource Label}" Text="Dock height" />
+                            <Slider Grid.Column="1" x:Name="DockHeight" Style="{StaticResource FlatSlider}" AutomationProperties.Name="Dock height"
+                                    Minimum="40" Maximum="120" TickFrequency="2" IsSnapToTickEnabled="True" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="2" Style="{StaticResource Label}" HorizontalAlignment="Right" Text="{Binding Value, ElementName=DockHeight, StringFormat={}{0:0}}" />
+                        </Grid>
+
+                        <TextBlock Style="{StaticResource Section}" Text="System controls" />
+                        <CheckBox x:Name="DockSystem" Style="{StaticResource SettingSwitch}" Margin="0,4,0,10" Content="Show system controls in the dock" />
+                        <StackPanel IsEnabled="{Binding IsChecked, ElementName=DockSystem}">
+                            <CheckBox x:Name="SeparateSystem" Style="{StaticResource SettingSwitch}" Margin="0,4,0,10" Content="Use a separate pill at the right edge" />
+                            <CheckBox x:Name="ClockDate" Style="{StaticResource SettingSwitch}" Margin="0,4,0,10" Content="Show the date below the time" />
+                            <CheckBox x:Name="ClockSeconds" Style="{StaticResource SettingSwitch}" Margin="0,4,0,10" Content="Show seconds" />
+                            <Border Style="{StaticResource SettingsCard}">
+                                <local:BarOrderEditor x:Name="SystemOrder" />
+                            </Border>
+                            <TextBlock Style="{StaticResource Note}" Margin="0,10,0,0" Text="Tray apps appear when DeskShell manages the tray. Battery appears on devices with a battery." />
+                        </StackPanel>
+                        <TextBlock Style="{StaticResource Section}" Text="Apps" />
+                        <Border Style="{StaticResource SettingsCard}">
+                            <local:BarOrderEditor x:Name="DockOrder" />
+                        </Border>
+                    </StackPanel>
+                    <StackPanel x:Name="ExplorerPage" Visibility="Collapsed">
+                        <TextBlock Style="{StaticResource PageTitle}" Text="Explorer" />
+                        <TextBlock Style="{StaticResource PageNote}" Text="These settings apply to DeskShell’s file explorer, including windows you already have open." />
+                        <CheckBox x:Name="UseDeskShellFiles" Style="{StaticResource SettingSwitch}" Margin="0,0,0,10"
+                                  Content="Use DeskShell Explorer for Win+E and folder links in DeskShell" />
+                        <CheckBox x:Name="OpenAllFoldersInDeskShell" Style="{StaticResource SettingSwitch}" Margin="0,0,0,10"
+                                  IsEnabled="{Binding IsChecked, ElementName=UseDeskShellFiles}"
+                                  Content="Also open folders from the desktop and other apps in DeskShell" />
+                        <TextBlock Style="{StaticResource Section}" Text="Layout" />
+                        <CheckBox x:Name="ExplorerSidebar" Style="{StaticResource SettingSwitch}" Margin="0,4,0,10" Content="Show the sidebar with pinned folders and drives" />
+                        <CheckBox x:Name="ExplorerCommands" Style="{StaticResource SettingSwitch}" Margin="0,4,0,10" Content="Show the file command bar" />
+                        <CheckBox x:Name="ExplorerStatus" Style="{StaticResource SettingSwitch}" Margin="0,4,0,10" Content="Show the status bar and view shortcuts" />
+                        <TextBlock Style="{StaticResource Section}" Text="File spacing" />
+                        <Grid Style="{StaticResource Row}">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="180"/><ColumnDefinition Width="*"/><ColumnDefinition Width="56"/></Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource Label}" Text="Details row height" />
+                            <Slider Grid.Column="1" x:Name="ExplorerRowHeight" Style="{StaticResource FlatSlider}" AutomationProperties.Name="Details row height"
+                                    Minimum="26" Maximum="46" TickFrequency="2" IsSnapToTickEnabled="True" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="2" Style="{StaticResource Label}" HorizontalAlignment="Right" Text="{Binding Value, ElementName=ExplorerRowHeight, StringFormat={}{0:0}}" />
+                        </Grid>
+                        <Grid Style="{StaticResource Row}">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="180"/><ColumnDefinition Width="*"/><ColumnDefinition Width="56"/></Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource Label}" Text="Tile width" />
+                            <Slider Grid.Column="1" x:Name="ExplorerTileWidth" Style="{StaticResource FlatSlider}" AutomationProperties.Name="Tile width"
+                                    Minimum="96" Maximum="192" TickFrequency="8" IsSnapToTickEnabled="True" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="2" Style="{StaticResource Label}" HorizontalAlignment="Right" Text="{Binding Value, ElementName=ExplorerTileWidth, StringFormat={}{0:0}}" />
+                        </Grid>
+                        <TextBlock Style="{StaticResource Note}" Margin="0,12,0,0" Text="Use Ctrl+Shift+6 for Details or Ctrl+Shift+2 for Tiles. Both shortcuts work with the bars hidden." />
+                    </StackPanel>
+                    <StackPanel x:Name="WindowsPage" Visibility="Collapsed">
+                        <TextBlock Style="{StaticResource PageTitle}" Text="Window management" />
+                        <TextBlock Style="{StaticResource PageNote}" Text="Configure window switching, snap zones and placement rules." />
+                        <TextBlock Style="{StaticResource Section}" Text="Windows" />
+                        <CheckBox x:Name="CustomAltTab" Style="{StaticResource SettingSwitch}" Margin="0,4,0,4"
+                                  Content="Use DeskShell's Alt+Tab (Windows' own is used during fullscreen games)" />
+                        <CheckBox x:Name="RestoreWindowPositions" Style="{StaticResource SettingSwitch}" Margin="0,8,0,4"
+                                  Content="Reopen apps where they were last time" />
+                        <CheckBox x:Name="ActiveWindowBorder" Style="{StaticResource SettingSwitch}" Margin="0,8,0,4"
+                                  Content="Colour the border of the window you're using" />
+                        <Grid Style="{StaticResource Row}" Margin="52,2,0,6">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="168" /><ColumnDefinition Width="120" /></Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource Label}" Text="Border colour" />
+                            <TextBox x:Name="BorderColor" Grid.Column="1" Style="{StaticResource Field}" />
+                        </Grid>
+
+                        <TextBlock Style="{StaticResource Section}" Text="Snap zones" />
+                        <TextBlock Style="{StaticResource Note}" Text="Hold Shift while dragging a window, then drop it on a zone. Each monitor has its own layout." />
+                        <CheckBox x:Name="SnapZones" Style="{StaticResource SettingSwitch}" Content="Snap zones on" Margin="0,4,0,8" />
+                        <Grid Style="{StaticResource Row}">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="220" /><ColumnDefinition Width="100" /></Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource Label}" Text="Gap between windows (px)" />
+                            <TextBox x:Name="ZoneGap" Grid.Column="1" Style="{StaticResource Field}" />
+                        </Grid>
+                        <StackPanel x:Name="MonitorLayouts" Margin="0,8,0,0" />
+
+                        <TextBlock Style="{StaticResource Section}" Text="App rules" />
+                        <TextBlock x:Name="RulesNote" Style="{StaticResource Note}" />
+                        <StackPanel x:Name="Rules" />
+                        <Button Style="{StaticResource PillButton}" Tag="&#xE710;" Content="Add rule" HorizontalAlignment="Left" Margin="0,8,0,0" Click="AddRule_Click" />
+
+                        <TextBlock Style="{StaticResource Section}" Text="Shell tiles" />
+                        <Button Style="{StaticResource PillButton}" Content="Manage desktop widgets" HorizontalAlignment="Left" Click="Widgets_Click" Margin="0,4,0,10"/>
+                        <TextBlock Style="{StaticResource Note}" Text="Use Customise in the shell to move, resize, add and remove tiles." />
+                        <Button Style="{StaticResource PillButton}" Tag="&#xE72C;" Content="Reset tiles to the default layout" HorizontalAlignment="Left" Click="ResetTiles_Click" />
+                    </StackPanel>
+                    <StackPanel x:Name="GeneralPage" Visibility="Collapsed">
+                        <TextBlock Style="{StaticResource PageTitle}" Text="General" />
+                        <TextBlock Style="{StaticResource PageNote}" Text="Manage Windows integrations, shortcuts and updates." />
+                        <TextBlock Style="{StaticResource Section}" Text="Startup and shortcuts" />
+                        <TextBlock Style="{StaticResource Note}" Text="Hotkeys are written like Alt+Space, Ctrl+Alt+Up or Win+Shift+S. A hotkey another app already uses won't work; DeskShell's log says which." />
+                        <CheckBox x:Name="StartWithWindows" Style="{StaticResource SettingSwitch}" Content="Start DeskShell when I sign in to Windows" Margin="0,4,0,10" />
+                        <CheckBox x:Name="WinKeyOpensDrawer" Style="{StaticResource SettingSwitch}" Content="Windows key opens the app drawer instead of the Start menu" Margin="0,0,0,10" />
+                        <CheckBox x:Name="UseDeskShellTaskManager" Style="{StaticResource SettingSwitch}" Margin="0,0,0,10"
+                                  Content="Use DeskShell's Task Manager for Ctrl+Shift+Esc (off: Windows' Task Manager)" />
+                        <CheckBox x:Name="UseDeskShellTerminal" Style="{StaticResource SettingSwitch}" Margin="0,0,0,10"
+                                  Content="Use DeskShell's terminal for Tools, the app drawer and Open in Terminal (off: Windows Terminal)" />
+                        <CheckBox x:Name="SageOn" Style="{StaticResource SettingSwitch}" Margin="0,0,0,10"
+                                  Content="Sage (PCAssistant): a notch tab, voice pop-ups and approvals when it's installed (off: DeskShell leaves it alone)" />
+                        <CheckBox x:Name="FileSearch" Style="{StaticResource SettingSwitch}" Margin="0,0,0,4"
+                                  Content="Search files: index every file and folder name on the NTFS drives, found as you type" />
+                        <TextBlock Style="{StaticResource Note}" Margin="52,0,0,10"
+                                   Text="Needs no admin rights. Kept up to date from each drive's change journal, paused in games. Off deletes the index." />
+                        <Grid Style="{StaticResource Row}">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="220" /></Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource Label}" Text="Search files" />
+                            <TextBox x:Name="SearchHotkey" Grid.Column="1" Style="{StaticResource Field}" IsEnabled="{Binding IsChecked, ElementName=FileSearch}" />
+                        </Grid>
+                        <Grid Style="{StaticResource Row}">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="220"/></Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource Label}" Text="Workflow quick switcher"/>
+                            <TextBox x:Name="WorkflowHotkey" Grid.Column="1" Style="{StaticResource Field}"/>
+                        </Grid>
+                        <Grid Style="{StaticResource Row}">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="220"/></Grid.ColumnDefinitions>
+                            <Button Content="Open radial menu" HorizontalAlignment="Left" Style="{StaticResource PillButton}" Click="Radial_Click"/>
+                            <TextBox x:Name="RadialHotkey" AutomationProperties.Name="Radial menu shortcut" Grid.Column="1" Style="{StaticResource Field}"/>
+                        </Grid>
+                        <Grid Style="{StaticResource Row}">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="220" /></Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource Label}" Text="Open the shell" />
+                            <TextBox x:Name="ShellHotkey" Grid.Column="1" Style="{StaticResource Field}" />
+                        </Grid>
+                        <Grid Style="{StaticResource Row}">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="220" /></Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource Label}" Text="Open the app drawer" />
+                            <TextBox x:Name="AppDrawerHotkey" Grid.Column="1" Style="{StaticResource Field}" />
+                        </Grid>
+                        <Grid Style="{StaticResource Row}">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="220" /></Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource Label}" Text="Show all windows" />
+                            <TextBox x:Name="OverviewHotkey" Grid.Column="1" Style="{StaticResource Field}" />
+                        </Grid>
+                        <Grid Style="{StaticResource Row}">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="220" /></Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource Label}" Text="Quit DeskShell" />
+                            <TextBox x:Name="QuitHotkey" Grid.Column="1" Style="{StaticResource Field}" />
+                        </Grid>
+
+                        <TextBlock Style="{StaticResource Section}" Text="Install and updates" />
+                        <TextBlock x:Name="InstallNote" Style="{StaticResource Note}" />
+                        <Button x:Name="InstallButton" Style="{StaticResource PillButton}" Tag="&#xE896;" Content="Install DeskShell" HorizontalAlignment="Left"
+                                Margin="0,0,0,10" Click="Install_Click" />
+                        <Grid Style="{StaticResource Row}">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="180" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource Label}" Text="Update from GitHub repo" ToolTip="owner/name, e.g. simon/deskshell. Its latest release needs a .zip of DeskShell attached." />
+                            <TextBox x:Name="UpdateRepo" Grid.Column="1" Style="{StaticResource Field}" />
+                            <Button Grid.Column="2" Style="{StaticResource PillButton}" Tag="&#xE72C;" Content="Check now" Margin="10,0,0,0" Click="CheckUpdates_Click" />
+                        </Grid>
+                        <TextBlock x:Name="UpdateStatus" Style="{StaticResource Note}" Margin="0,4,0,0" />
+
+                        <TextBlock Style="{StaticResource Section}" Text="Games" />
+                        <TextBlock Style="{StaticResource Note}" Text="Game mode starts when something runs fullscreen: DeskShell hides, pauses its background checks and frees memory until you leave the game." />
+                        <CheckBox x:Name="GameModeOn" Style="{StaticResource SettingSwitch}" Content="Game mode" Margin="0,4,0,8" />
+                        <CheckBox x:Name="GameModeDnd" Style="{StaticResource SettingSwitch}" Content="Turn on Do Not Disturb during games (if it isn't on already)" Margin="0,4,0,4" />
+
+                        <TextBlock Style="{StaticResource Section}" Text="Claude Code" />
+                        <TextBlock Style="{StaticResource Note}" Text="Connecting adds DeskShell to Claude Code's hooks in %USERPROFILE%\.claude\settings.json (a backup copy is saved next to it first). Your sessions from the desktop app, terminals and IDEs then show in the notch's Claude tab, the pet follows what they're doing, and requests to allow something pop up in the notch. If you don't answer there within 45 seconds, Claude asks in its own window as usual." />
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                            <Button x:Name="ClaudeConnect" Style="{StaticResource PillButton}" Tag="&#xE71B;" Click="ClaudeConnect_Click" />
+                            <TextBlock x:Name="ClaudeStatus" Style="{StaticResource Note}" VerticalAlignment="Center" Margin="12,0,0,0" />
+                        </StackPanel>
+
+                        <TextBlock Style="{StaticResource Section}" Text="Weather" />
+                        <TextBlock Style="{StaticResource Note}" Text="Type your city to see its weather. Weather comes from Open-Meteo; DeskShell never asks Windows for your location." />
+                        <Grid Style="{StaticResource Row}">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="220" /></Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource Label}" Text="City" />
+                            <TextBox x:Name="WeatherCity" Grid.Column="1" Style="{StaticResource Field}" />
+                        </Grid>
+                        <CheckBox x:Name="Fahrenheit" Style="{StaticResource SettingSwitch}" Content="Show temperatures in °F" Margin="0,8,0,0" />
+
+                    </StackPanel>
+                </Grid>
+            </ScrollViewer>
+        </DockPanel>
+    </Grid>
 </Window>

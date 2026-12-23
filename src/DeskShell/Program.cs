@@ -6,9 +6,9 @@ public static class Program
     public static void Main(string[] args)
     {
         // The watchdog copy needs no UI, so it skips WPF entirely and stays tiny.
-        if (args.Length == 2 && args[0] == "--watchdog" && int.TryParse(args[1], out var parentPid))
+        if (args.Length > 0 && args[0] == "--watchdog")
         {
-            TaskbarGuard.RunWatchdog(parentPid);
+            if (args.Length == 3 && int.TryParse(args[1], out var parentPid)) TaskbarGuard.RunWatchdog(parentPid, args[2]);
             return;
         }
         // Claude Code runs this for each hook: pass it to the running DeskShell and get out of the way.

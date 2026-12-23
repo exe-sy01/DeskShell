@@ -1,4 +1,7 @@
+using System.Collections.Specialized;
 using System.ComponentModel;
+using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
@@ -17,6 +20,7 @@ namespace DeskShell;
 public partial class DockWindow : AppBarWindow
 {
     readonly ICollectionView? _windows;
+    readonly DockAutoHide _autoHide;
 
     public DockWindow(ShellManager shell, AppBarScreen screen, double height)
         // AppBarMode.None: the dock floats instead of registering as an app bar; WorkAreaReserver
@@ -24,6 +28,37 @@ public partial class DockWindow : AppBarWindow
         : base(shell.AppBarManager, shell.ExplorerHelper, shell.FullScreenHelper, screen, AppBarEdge.Bottom, AppBarMode.None, height)
     {
         InitializeComponent();
+        var style = App.Settings.DockStyle;
+        Resources["DockTitleVisibility"] = style.WindowTitles ? Visibility.Visible : Visibility.Collapsed;
+        var system = new DockSystemPanel(App.Settings, () => Notch.TrayPage.Icons(shell));
+        _autoHide = new DockAutoHide(this, system, screen.Bounds, WindowManagement.WmNative.ScaleFor(screen.HMonitor), height, style.RevealZone);
+        if (App.DockAutoHidesOn(screen.HMonitor) || App.Fullscreen?.IsCovered(screen.HMonitor) == true) Opacity = 0;
+        var host = style.SeparateSystem ? SystemPill : InlineSystem;
+        host.Child = system;
+        void SizeDock()
+        {
+            // Limit scaling on narrow screens so even a full system strip leaves room for apps.
+            var scale = Math.Min(Math.Clamp(height / 64, 0.72, 1.75), Math.Max(0.6, ActualWidth / 620));
+            DockRow.LayoutTransform = new ScaleTransform(scale, scale);
+        }
+        SizeChanged += (_, _) => SizeDock();
+        SizeDock();
+        // The right-hand pill reserves its space first. Centre apps on the monitor whenever they fit.
+        if (style.SeparateSystem)
+        {
+            void CentreApps(object sender, SizeChangedEventArgs args)
+            {
+                var right = SystemPill.DesiredSize.Width;
+                var spare = DockRow.ActualWidth - Pill.ActualWidth - right;
+                Pill.RenderTransform = new TranslateTransform(Math.Max(0, Math.Min(right, spare)) / 2, 0);
+            }
+            DockRow.SizeChanged += CentreApps;
+            Pill.SizeChanged += CentreApps;
+            SystemPill.SizeChanged += CentreApps;
+        }
+        system.SizeChanged += (_, _) => host.Visibility = system.ActualWidth > 0 ? Visibility.Visible : Visibility.Collapsed;
+        host.Visibility = system.Children.OfType<Button>().Any(button => button.Visibility == Visibility.Visible)
+            ? Visibility.Visible : Visibility.Collapsed;
 
         _windows = shell.Tasks.CreateGroupedWindowsCollection();
         if (_windows != null)
@@ -38,18 +73,21 @@ public partial class DockWindow : AppBarWindow
         }
         WindowList.ItemsSource = _windows;
         PinList.ItemsSource = DockPins.Items;
-        if (_windows is System.Collections.Specialized.INotifyCollectionChanged windowChanges)
-            windowChanges.CollectionChanged += (_, _) => UpdatePinDivider();
+        var windowChanges = _windows as INotifyCollectionChanged;
+        void WindowsChanged(object? sender, NotifyCollectionChangedEventArgs args) => UpdatePinDivider();
+        if (windowChanges != null) windowChanges.CollectionChanged += WindowsChanged;
         UpdatePinDivider();
 
         DockPins.Changed += OnPinsChanged;
-        if (App.Fullscreen != null) App.Fullscreen.Changed += UpdateFullscreen;
+        if (App.Fullscreen != null) App.Fullscreen.Changed += UpdateVisibility;
         Closed += (_, _) =>
         {
+            _autoHide.Dispose();
             DockPins.Changed -= OnPinsChanged;
-            if (App.Fullscreen != null) App.Fullscreen.Changed -= UpdateFullscreen;
+            if (windowChanges != null) windowChanges.CollectionChanged -= WindowsChanged;
+            if (App.Fullscreen != null) App.Fullscreen.Changed -= UpdateVisibility;
         };
-        Loaded += (_, _) => UpdateFullscreen();
+        Loaded += (_, _) => UpdateVisibility();
         SourceInitialized += (_, _) => Native.MakeNonActivating(new WindowInteropHelper(this).Handle);
     }
 
@@ -73,6 +111,27 @@ public partial class DockWindow : AppBarWindow
         PinDivider.Visibility = DockPins.Items.Count > 0 && _windows is { IsEmpty: false } ? Visibility.Visible : Visibility.Collapsed;
 
     void ShellButton_Click(object sender, RoutedEventArgs e) => App.Instance.ToggleShell();
+
+    void DockSettings_Click(object sender, RoutedEventArgs e) => App.Instance.ShowDockSettings();
+
+    void Apps_ScrollChanged(object sender, ScrollChangedEventArgs e)
+    {
+        // Account for the space the two arrows release when the last window fits again.
+        var extra = PreviousApps.Visibility == Visibility.Visible ? PreviousApps.Width + NextApps.Width : 0;
+        PreviousApps.Visibility = NextApps.Visibility = Apps.ScrollableWidth > extra + 0.5 ? Visibility.Visible : Visibility.Collapsed;
+        PreviousApps.IsEnabled = Apps.HorizontalOffset > 0;
+        NextApps.IsEnabled = Apps.HorizontalOffset < Apps.ScrollableWidth;
+    }
+
+    void ScrollApps_Click(object sender, RoutedEventArgs e) =>
+        Apps.ScrollToHorizontalOffset(Apps.HorizontalOffset + (sender == NextApps ? 1 : -1) * Math.Max(44, Apps.ViewportWidth * 0.75));
+
+    void Apps_MouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (Apps.ScrollableWidth <= 0) return;
+        Apps.ScrollToHorizontalOffset(Apps.HorizontalOffset - Math.Sign(e.Delta) * 88);
+        e.Handled = true;
+    }
 
     // ---------- pinned items ----------
 
@@ -109,10 +168,6 @@ public partial class DockWindow : AppBarWindow
         e.Handled = true;
     }
 
-    // ---------- fullscreen apps ----------
-
-    // Hidden while a fullscreen or borderless window fills this monitor, even when another
-    // monitor has focus (see FullscreenWatcher).
-    void UpdateFullscreen() =>
-        Visibility = App.Fullscreen?.IsCovered(Screen.HMonitor) == true ? Visibility.Hidden : Visibility.Visible;
+    internal void UpdateVisibility() =>
+        _autoHide.Update(App.Fullscreen?.IsCovered(Screen.HMonitor) == true, App.DockAutoHidesOn(Screen.HMonitor));
 }

@@ -46,14 +46,14 @@
                                 <Setter TargetName="Fallback" Property="Visibility" Value="Visible" />
                             </DataTrigger>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bg" Property="Background" Value="#1CFFFFFF" />
+                                <Setter TargetName="Bg" Property="Background" Value="{DynamicResource TileHoverBrush}" />
                             </Trigger>
                             <DataTrigger Binding="{Binding IsSelected}" Value="True">
-                                <Setter TargetName="Bg" Property="Background" Value="#26FFFFFF" />
+                                <Setter TargetName="Bg" Property="Background" Value="{DynamicResource SelectionBrush}" />
                                 <Setter TargetName="Bg" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
                             </DataTrigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Bg" Property="Background" Value="#14FFFFFF" />
+                                <Setter TargetName="Bg" Property="Background" Value="{DynamicResource TilePressedBrush}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -63,8 +63,9 @@
     </Window.Resources>
 
     <Grid>
-    <!-- With the notch: the black shape that grows out of it (and shrinks back), drawn behind the contents -->
-    <Path x:Name="Morph" Fill="Black" Stroke="#24FFFFFF" StrokeThickness="1" Visibility="Collapsed" IsHitTestVisible="False" />
+    <!-- This path replaces the floating panel's surface throughout the notch animation. -->
+    <Path x:Name="Morph" Fill="{DynamicResource IslandBrush}" Stroke="{DynamicResource IslandEdgeBrush}"
+          StrokeThickness="1" Visibility="Collapsed" IsHitTestVisible="False" />
     <Border x:Name="Panel" Margin="14,0,14,24" Background="{DynamicResource IslandBrush}" BorderBrush="{DynamicResource IslandEdgeBrush}" BorderThickness="1"
             CornerRadius="28" Padding="18,18,18,14" RenderTransformOrigin="0.5,0">
         <Border.RenderTransform>
@@ -81,7 +82,6 @@
             <Grid DockPanel.Dock="Bottom" Margin="0,10,0,0">
                 <StackPanel x:Name="Links" Orientation="Horizontal">
                     <Button Style="{StaticResource PillButton}" Tag="&#xE8B7;" Content="Files" Margin="0,0,6,0" Click="Files_Click" />
-                    <!-- Icon only: with a label the row of links runs into the power buttons -->
                     <Button x:Name="SearchFilesButton" Style="{StaticResource PillButton}" Tag="&#xE721;" Padding="10,0,2,0" Margin="0,0,6,0" Click="SearchFiles_Click"
                             AutomationProperties.Name="Search files"
                             ToolTip="Search files: every file and folder on your drives, as you type (Alt+F; Alt+Enter here searches for what you typed)" />
@@ -98,21 +98,7 @@
                         </Button.ContextMenu>
                     </Button>
                 </StackPanel>
-                <TextBlock x:Name="PowerPrompt" VerticalAlignment="Center" FontSize="13" Foreground="{DynamicResource TextDimBrush}" Visibility="Collapsed" />
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                    <Button Style="{StaticResource GhostButton}" ToolTip="Lock" AutomationProperties.Name="Lock" Click="Lock_Click">
-                        <TextBlock Style="{StaticResource Icon}" Text="&#xE72E;" />
-                    </Button>
-                    <Button Style="{StaticResource GhostButton}" ToolTip="Sleep" AutomationProperties.Name="Sleep" Click="Sleep_Click">
-                        <TextBlock Style="{StaticResource Icon}" Text="&#xE708;" />
-                    </Button>
-                    <Button Style="{StaticResource GhostButton}" ToolTip="Restart" AutomationProperties.Name="Restart" Click="Restart_Click">
-                        <TextBlock Style="{StaticResource Icon}" Text="&#xE777;" />
-                    </Button>
-                    <Button Style="{StaticResource GhostButton}" ToolTip="Shut down" AutomationProperties.Name="Shut down" Click="Shutdown_Click">
-                        <TextBlock Style="{StaticResource Icon}" Text="&#xE7E8;" />
-                    </Button>
-                </StackPanel>
+                <local:PowerButton x:Name="Power" HorizontalAlignment="Right" Style="{StaticResource PillButton}" />
             </Grid>
 
             <Grid>

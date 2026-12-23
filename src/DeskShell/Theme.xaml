@@ -18,6 +18,7 @@
     <SolidColorBrush x:Key="MenuBrush" Color="#2C2C2C" />
     <SolidColorBrush x:Key="TileBrush" Color="#0FFFFFFF" />
     <SolidColorBrush x:Key="TileHoverBrush" Color="#17FFFFFF" />
+    <SolidColorBrush x:Key="SelectionBrush" Color="#33D29EDB" />
     <SolidColorBrush x:Key="TilePressedBrush" Color="#0AFFFFFF" />
     <SolidColorBrush x:Key="EdgeBrush" Color="#14FFFFFF" />
     <SolidColorBrush x:Key="StrongEdgeBrush" Color="#8BFFFFFF" />
@@ -30,6 +31,7 @@
     <SolidColorBrush x:Key="ThumbOuterBrush" Color="#454545" />
     <SolidColorBrush x:Key="FlashBrush" Color="#66F7A325" />
     <SolidColorBrush x:Key="DangerBrush" Color="#C42B1C" />
+    <SolidColorBrush x:Key="OnDangerBrush" Color="White" />
     <SolidColorBrush x:Key="IslandBrush" Color="#000000" />
     <SolidColorBrush x:Key="IslandEdgeBrush" Color="#1FFFFFFF" />
 
@@ -255,6 +257,75 @@
         </Setter>
     </Style>
 
+    <Style x:Key="Choices" TargetType="ComboBox">
+        <Setter Property="MinHeight" Value="29" />
+        <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ComboBox">
+                    <Grid>
+                        <ToggleButton x:Name="OpenChoices" Focusable="False" ClickMode="Press"
+                                      IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+                            <ToggleButton.Template>
+                                <ControlTemplate TargetType="ToggleButton">
+                                    <Border x:Name="ButtonSurface" Background="{DynamicResource FieldBrush}" BorderBrush="{DynamicResource EdgeBrush}"
+                                            BorderThickness="1" CornerRadius="6" Padding="0,0,9,0">
+                                        <TextBlock Style="{StaticResource Icon}" HorizontalAlignment="Right" FontSize="11" Text="&#xE70D;"
+                                                   Foreground="{DynamicResource TextDimBrush}" />
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource RaisedHoverBrush}" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </ToggleButton.Template>
+                        </ToggleButton>
+                        <ContentPresenter Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}"
+                                          VerticalAlignment="Center" Margin="10,0,26,0" IsHitTestVisible="False" />
+                        <Border x:Name="FocusEdge" CornerRadius="6" BorderThickness="1" BorderBrush="Transparent" IsHitTestVisible="False" />
+                        <Popup x:Name="PART_Popup" Placement="Bottom" AllowsTransparency="True"
+                               IsOpen="{TemplateBinding IsDropDownOpen}" Focusable="False">
+                            <Border Background="{DynamicResource MenuBrush}" BorderBrush="{DynamicResource StrongEdgeBrush}"
+                                    BorderThickness="1" CornerRadius="6" Margin="0,4,0,0"
+                                    MinWidth="{TemplateBinding ActualWidth}" MaxHeight="{TemplateBinding MaxDropDownHeight}">
+                                <ScrollViewer CanContentScroll="True" VerticalScrollBarVisibility="Auto">
+                                    <ItemsPresenter />
+                                </ScrollViewer>
+                            </Border>
+                        </Popup>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                            <Setter TargetName="FocusEdge" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+        <Setter Property="ItemContainerStyle">
+            <Setter.Value>
+                <Style TargetType="ComboBoxItem">
+                    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="ComboBoxItem">
+                                <Border x:Name="Row" Background="Transparent" CornerRadius="4" Padding="10,6" Margin="2,0">
+                                    <ContentPresenter />
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsHighlighted" Value="True">
+                                        <Setter TargetName="Row" Property="Background" Value="{DynamicResource RaisedHoverBrush}" />
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </Style>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <!-- Fluent menu -->
     <Style TargetType="ContextMenu">
         <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
@@ -331,7 +402,7 @@
                                                 <Binding Source="{x:Static services:BadgeService.Instance}" Path="Version" />
                                             </MultiBinding>
                                         </Border.Visibility>
-                                        <TextBlock FontSize="9.5" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <TextBlock FontSize="9.5" FontWeight="Bold" Foreground="{DynamicResource OnDangerBrush}" HorizontalAlignment="Center" VerticalAlignment="Center">
                                             <TextBlock.Text>
                                                 <MultiBinding Converter="{StaticResource BadgeConverter}">
                                                     <Binding Path="AppUserModelID" />
@@ -341,7 +412,7 @@
                                         </TextBlock>
                                     </Border>
                                 </Grid>
-                                <TextBlock Text="{Binding Title}" MaxWidth="150" Margin="8,0,2,0" FontSize="12.5"
+                                <TextBlock Text="{Binding Title}" Visibility="{DynamicResource DockTitleVisibility}" MaxWidth="150" Margin="8,0,2,0" FontSize="12.5"
                                            Foreground="{DynamicResource TextBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                             </StackPanel>
                         </Border>

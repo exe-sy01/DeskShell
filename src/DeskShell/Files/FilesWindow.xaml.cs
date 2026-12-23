@@ -34,13 +34,13 @@ public partial class FilesWindow : Window
 
     public FilesWindow()
     {
-        ThemeManager.Use(Resources);
         InitializeComponent();
+        ThemeManager.FollowFrame(this);
         var prefs = FileView.Prefs;
         Width = Math.Max(MinWidth, prefs.Width);
         Height = Math.Max(MinHeight, prefs.Height);
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        SidebarColumn.Width = new GridLength(Math.Clamp(prefs.SidebarWidth, 150, 420));
+        ApplyLayout(Settings.ReadOnly()?.ExplorerStyle ?? new());
         TabStrip.ItemsSource = _tabs;
         Sidebar.ItemsSource = _side;
 
@@ -59,13 +59,12 @@ public partial class FilesWindow : Window
         SourceInitialized += OnSourceInitialized;
         StateChanged += (_, _) => FitMaximized();
         SizeChanged += (_, _) => FitTabs();
-        Closing += (_, _) => SavePlacement();
+        Closing += (_, _) => { if (IsLoaded) SavePlacement(); };
         Closed += (_, _) =>
         {
             _watcher?.Dispose();
             foreach (var tab in _tabs) tab.Loading?.Cancel();
             FileView.PinsChanged -= OnPinsChanged;
-            ThemeManager.Release(Resources);
             foreach (var tab in _tabs)
             {
                 tab.Items.Clear();
@@ -87,8 +86,6 @@ public partial class FilesWindow : Window
     void OnSourceInitialized(object? sender, EventArgs e)
     {
         _hwnd = new WindowInteropHelper(this).Handle;
-        var on = ThemeManager.IsDark ? 1 : 0;
-        WmNative.DwmSetWindowAttribute(_hwnd, 20, ref on, sizeof(int)); // frame follows the theme
         var round = 2;
         WmNative.DwmSetWindowAttribute(_hwnd, 33, ref round, sizeof(int)); // rounded corners, Windows 11
         var source = HwndSource.FromHwnd(_hwnd);
@@ -706,8 +703,8 @@ public partial class FilesWindow : Window
         VirtualizingPanel.SetScrollUnit(List, tiles ? ScrollUnit.Item : ScrollUnit.Pixel);
         ColumnHeaders.Visibility = tiles ? Visibility.Collapsed : Visibility.Visible;
         TypeHeader.Content = HeaderText("Type", _tab.SearchQuery != null ? "Location" : "Type");
-        DetailsToggle.Foreground = tiles ? (Brush)FindResource("TextDimBrush") : (Brush)FindResource("AccentBrush");
-        TilesToggle.Foreground = tiles ? (Brush)FindResource("AccentBrush") : (Brush)FindResource("TextDimBrush");
+        DetailsToggle.SetResourceReference(Control.ForegroundProperty, tiles ? "TextDimBrush" : "AccentBrush");
+        TilesToggle.SetResourceReference(Control.ForegroundProperty, tiles ? "AccentBrush" : "TextDimBrush");
         _listScroller = null;
     }
 
@@ -805,15 +802,18 @@ public partial class FilesWindow : Window
         for (var i = 0; i < parts.Count; i++)
         {
             if (i > 0)
-                Crumbs.Children.Add(new TextBlock
+            {
+                var separator = new TextBlock
                 {
                     Text = "",
                     FontFamily = (FontFamily)FindResource("IconFont"),
                     FontSize = 9,
-                    Foreground = (Brush)FindResource("TextDimBrush"),
                     VerticalAlignment = VerticalAlignment.Center,
                     Margin = new Thickness(2, 1, 2, 0)
-                });
+                };
+                separator.SetResourceReference(TextBlock.ForegroundProperty, "TextDimBrush");
+                Crumbs.Children.Add(separator);
+            }
             var (name, target) = parts[i];
             var button = new Button
             {
@@ -1782,6 +1782,31 @@ public partial class FilesWindow : Window
     void Maximize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
     void Close_Click(object sender, RoutedEventArgs e) => Close();
 
+    ExplorerLayout? _layout;
+
+    internal void ApplyLayout(ExplorerLayout layout)
+    {
+        if (_layout == layout) return;
+        if (_layout?.Sidebar != layout.Sidebar)
+        {
+            Sidebar.Visibility = SidebarSplitter.Visibility = layout.Sidebar ? Visibility.Visible : Visibility.Collapsed;
+            SidebarColumn.MinWidth = layout.Sidebar ? 150 : 0;
+            SidebarColumn.Width = new GridLength(layout.Sidebar ? Math.Clamp(FileView.Prefs.SidebarWidth, 150, 420) : 0);
+        }
+        _layout = layout;
+        CommandBar.Visibility = layout.CommandBar ? Visibility.Visible : Visibility.Collapsed;
+        StatusBar.Visibility = layout.StatusBar ? Visibility.Visible : Visibility.Collapsed;
+
+        // Keep the virtualising panel, thumbnail and rename box on the same grid.
+        Resources["DetailsHeight"] = (double)Math.Clamp(layout.RowHeight, 26, 46);
+        double width = Math.Clamp(layout.TileWidth, 96, 192);
+        Resources["TileWidth"] = width;
+        Resources["TileHeight"] = width + 20;
+        Resources["TileBodyWidth"] = width - 6;
+        Resources["TileBodyHeight"] = width + 14;
+        Resources["TileImageHeight"] = width - 36;
+    }
+
     void Splitter_DragCompleted(object sender, DragCompletedEventArgs e)
     {
         FileView.Prefs.SidebarWidth = SidebarColumn.ActualWidth;
@@ -1984,8 +2009,8 @@ public sealed class SideItem
     public Visibility UsageVisibility => Usage >= 0 ? Visibility.Visible : Visibility.Collapsed;
     public GridLength UsedStar => new(Math.Max(0.001, Usage), GridUnitType.Star);
     public GridLength FreeStar => new(Math.Max(0.001, 1 - Usage), GridUnitType.Star);
-    public Brush UsageBrush => Usage > 0.9 ? Brushes.IndianRed : (Brush)Application.Current.FindResource("AccentBrush");
-    public Brush GlyphBrush => (Brush)Application.Current.FindResource(IsPin || Usage >= 0 ? "AccentBrush" : "TextBrush");
+    public bool NearlyFull => Usage > 0.9;
+    public bool HighlightGlyph => IsPin || Usage >= 0;
 
     public static SideItem Header(string name) => new() { Name = name, IsHeader = true };
 

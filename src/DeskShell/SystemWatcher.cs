@@ -21,6 +21,8 @@ internal sealed class SystemWatcher : IDisposable
     readonly HwndSource _window;
     readonly uint _taskbarCreated = RegisterWindowMessage("TaskbarCreated");
     readonly DispatcherTimer _displayDelay, _resumeDelay, _explorerDelay;
+    readonly Func<IntPtr> _readExplorerTaskbar;
+    IntPtr _lastExplorerTaskbar;
 
     /// <summary>Monitors were added, removed, rearranged, or changed resolution or scale.</summary>
     public event Action? DisplaysChanged;
@@ -29,8 +31,12 @@ internal sealed class SystemWatcher : IDisposable
     /// <summary>Explorer restarted (its taskbar is back and tray apps re-registered with it).</summary>
     public event Action? ExplorerRestarted;
 
-    public SystemWatcher()
+    public SystemWatcher() : this(ExplorerTaskbarHandle) { }
+
+    internal SystemWatcher(Func<IntPtr> readExplorerTaskbar)
     {
+        _readExplorerTaskbar = readExplorerTaskbar;
+        _lastExplorerTaskbar = readExplorerTaskbar();
         // A normal (not message-only) hidden window, because only those receive broadcasts.
         _window = new HwndSource(new HwndSourceParameters("DeskShellSystemWatcher") { Width = 0, Height = 0, WindowStyle = 0 });
         _window.AddHook(WndProc);
@@ -73,11 +79,7 @@ internal sealed class SystemWatcher : IDisposable
             Log.Info("Woke from sleep");
             Restart(_resumeDelay);
         }
-        else if (_taskbarCreated != 0 && msg == _taskbarCreated && !IsFromOurTray())
-        {
-            Log.Info("Explorer restarted");
-            Restart(_explorerDelay);
-        }
+        else if (_taskbarCreated != 0 && msg == _taskbarCreated) OnTaskbarCreated();
         return IntPtr.Zero;
     }
 
@@ -86,15 +88,14 @@ internal sealed class SystemWatcher : IDisposable
     /// to re-add their icons). Only a restarted Explorer has a new taskbar window, so the message
     /// counts as an Explorer restart only when Explorer's taskbar window has changed since last time.
     /// </summary>
-    bool IsFromOurTray()
+    internal void OnTaskbarCreated()
     {
-        var current = ExplorerTaskbarHandle();
-        if (current == _lastExplorerTaskbar) return true;
+        var current = _readExplorerTaskbar();
+        if (current == IntPtr.Zero || current == _lastExplorerTaskbar) return;
         _lastExplorerTaskbar = current;
-        return false;
+        Log.Info("Explorer restarted");
+        Restart(_explorerDelay);
     }
-
-    IntPtr _lastExplorerTaskbar = ExplorerTaskbarHandle();
 
     static IntPtr ExplorerTaskbarHandle()
     {
@@ -108,7 +109,13 @@ internal sealed class SystemWatcher : IDisposable
         return found;
     }
 
-    public void Dispose() => _window.Dispose();
+    public void Dispose()
+    {
+        _displayDelay.Stop();
+        _resumeDelay.Stop();
+        _explorerDelay.Stop();
+        _window.Dispose();
+    }
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern uint RegisterWindowMessage(string message);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string? cls, string? title);

@@ -14,14 +14,14 @@ using ManagedShell.AppBar;
 namespace DeskShell.Notch;
 
 /// <summary>
-/// The notch: a small black clock against the top edge of the screen, its edges breathing in a
+/// The notch: a customisable clock against the top edge of the screen, its edges glowing in a
 /// colour of your choice. Rest the mouse on it and it grows into the Home panel: cards for screen
 /// time, system load, weather, a focus timer, the clipboard and notes, with a tab bar for more.
 /// </summary>
-public sealed class NotchWindow : Window
+public sealed partial class NotchWindow : Window
 {
     // Sizes in device-independent pixels. The body's width doesn't include the two flares (Ear).
-    internal const double SmallW = 186, SmallH = 34, SmallR = 13;
+    internal ClockFaceStyle Face => _style.Face;
     const double BigW = 760, BigH = 382, BigR = 28;
     const double PopW = 400, PopH = 70, PopR = 24;
     internal const double Ear = 11;
@@ -140,7 +140,7 @@ public sealed class NotchWindow : Window
     /// <summary>Done: the pet hops, and after a longer job the notch says so.</summary>
     void OnClaudeFinished(Claude.ClaudeSession session, TimeSpan took)
     {
-        _pet.Hop();
+        if (Face.Pet) _pet.Hop();
         if (took > TimeSpan.FromSeconds(20))
             ShowPop(null, false, $"Claude finished · {session.Project}", session.Prompt, OpenClaude);
     }
@@ -323,12 +323,9 @@ public sealed class NotchWindow : Window
         if (!_inPop)
         {
             _inPop = true;
-            StopBreathing();
+            HideGlow();
             SetSize(false);
-            BeginAnimation(PopProgressProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(360))
-            {
-                EasingFunction = new BackEase { Amplitude = 0.3, EasingMode = EasingMode.EaseOut }
-            });
+            AnimateTo(PopProgressProperty, 1, 180);
         }
         _popTimer ??= new DispatcherTimer(DispatcherPriority.Normal, Dispatcher);
         _popTimer.Tick -= PopTimeUp;
@@ -353,24 +350,22 @@ public sealed class NotchWindow : Window
             PopProgress = 0;
             return;
         }
-        var shrink = new DoubleAnimation(0, TimeSpan.FromMilliseconds(260)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut } };
-        shrink.Completed += (_, _) =>
+        AnimateTo(PopProgressProperty, 0, 140, () =>
         {
             if (_inPop || _expanded) return;
             SetSize(false);
-            StartBreathing();
-        };
-        BeginAnimation(PopProgressProperty, shrink);
+            RefreshGlow();
+        });
     }
 
     readonly NotchStyle _style = App.Settings.Notch;
     readonly Canvas _canvas = new() { ClipToBounds = false };
     readonly Path _body = new() { StrokeThickness = 1 };
+    readonly NotchShape.Outline _outline = new();
+    readonly TranslateTransform _clipOrigin = new();
+    readonly TranslateTransform _popClipOrigin = new();
     readonly NotchGlow _glowWin;
-    readonly DispatcherTimer _breathTimer;
-    readonly System.Diagnostics.Stopwatch _breathClock = System.Diagnostics.Stopwatch.StartNew();
-    readonly Grid _small = new() { Height = SmallH };
-    readonly TextBlock _clock = UI.Label("", 13.5, bold: true);
+    readonly NotchClockFace _small;
     readonly TextBlock _side = UI.Label("", 12.5, bold: true);
     readonly Grid _panel = new() { Width = BigW, Height = BigH };
     readonly Border _pageHost = new();
@@ -422,14 +417,11 @@ public sealed class NotchWindow : Window
             BeginAppMenu = BeginAppMenu
         };
 
-        _glowWin = new NotchGlow(UI.Parse(_style.GlowColor, Color.FromRgb(0xE0, 0x40, 0xFB)));
-        // Breathing: one slow in-and-out every 4.8 seconds, stepped 15 times a second.
-        _breathTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(66), DispatcherPriority.Background, (_, _) =>
-        {
-            var phase = _breathClock.Elapsed.TotalSeconds / 4.8 * 2 * Math.PI;
-            _glowWin.SetStrength(0.25 + 0.75 * (0.5 - 0.5 * Math.Cos(phase)));
-        }, Dispatcher);
-        _breathTimer.Stop();
+        _glowWin = new NotchGlow();
+        _glowWin.SetEdge(NotchShape.Edge(Room, Face.Width, Face.Height, Ear, Face.Radius));
+        _glowWin.Configure(_style);
+        var activity = new StackPanel { Orientation = Orientation.Horizontal, Children = { _speakers, _side } };
+        _small = new NotchClockFace(Face, _style.Seconds, activity, _pet);
         BuildShape();
         BuildSmall();
         BuildPop();
@@ -470,7 +462,7 @@ public sealed class NotchWindow : Window
         {
             if (e.Key == Key.Escape && _expanded)
             {
-                Collapse();
+                if (_tabDraft != null) EndTabEdit(); else Collapse();
                 e.Handled = true;
             }
         };
@@ -496,49 +488,50 @@ public sealed class NotchWindow : Window
             _media.Changed -= OnMediaChanged;
             FocusTimer.Changed -= UpdateSide;
             DiscordLink.CallChanged -= OnCallChanged;
+            _expanded = false;
             _speakerHold?.Stop();
+            _hoverTimer.Stop();
+            _leaveTimer.Stop();
+            _appMenuWatch?.Stop();
+            _colours.IsOpen = false;
             if (App.Fullscreen != null) App.Fullscreen.Changed -= UpdateVisibility;
             _clockTimer.Stop();
             _tickTimer.Stop();
-            _breathTimer.Stop();
             _glowWin.Close();
             ThemeManager.Release(Resources);
         };
     }
 
     /// <summary>A menu or the colour picker is open, or you're typing in the panel: don't fold away.</summary>
-    bool KeepOpen => _menuOpen || _appMenu || _colours.IsOpen || (IsActive && Keyboard.FocusedElement is TextBox);
+    bool KeepOpen => _tabDraft != null || _menuOpen || _appMenu || _colours.IsOpen ||
+        (IsActive && IsKeyboardFocusWithin && Keyboard.FocusedElement is TextBox);
 
     // ---------- the shape and its glow ----------
 
     void BuildShape()
     {
-        _body.Fill = UI.Background;
-        _body.Stroke = UI.Frozen(Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF));
+        _body.Data = _outline.Geometry;
+        _panel.Clip = new GeometryGroup { Children = { _outline.Geometry }, Transform = _clipOrigin };
+        _pop.Clip = new GeometryGroup { Children = { _outline.Geometry }, Transform = _popClipOrigin };
+        _body.SetResourceReference(Shape.FillProperty, "IslandBrush");
+        _body.SetResourceReference(Shape.StrokeProperty, "IslandEdgeBrush");
         _canvas.Children.Add(_body);
     }
 
-    /// <summary>Shows the glow over the small notch, breathing if chosen.</summary>
-    void StartBreathing()
+    internal void RefreshGlow()
     {
+        _glowWin.Configure(_style);
         if (!_style.Glow || _expanded || _inPop || !IsVisible)
         {
-            StopBreathing();
+            HideGlow();
             return;
         }
         if (!_glowWin.IsVisible) _glowWin.Show();
         PlaceGlow();
-        if (_style.Breathing) _breathTimer.Start();
-        else
-        {
-            _breathTimer.Stop();
-            _glowWin.SetStrength(1);
-        }
     }
 
-    void StopBreathing()
+    void HideGlow()
     {
-        _breathTimer.Stop();
         if (_glowWin.IsVisible) _glowWin.Hide();
     }
 
@@ -546,16 +539,8 @@ public sealed class NotchWindow : Window
 
     void BuildSmall()
     {
-        _small.ColumnDefinitions.Add(new ColumnDefinition());
-        _small.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        _clock.Margin = new Thickness(15, 0, 0, 1);
         _side.Margin = new Thickness(0, 0, 4, 1);
-        _speakers.Margin = new Thickness(0, 0, 10, 0);
-        var sideHost = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { _speakers, _side, _pet } };
-        Grid.SetColumn(sideHost, 1);
-        _small.Children.Add(_clock);
-        _small.Children.Add(sideHost);
-        _small.IsHitTestVisible = false;
+        _speakers.Margin = new Thickness(0, 0, 4, 0);
         _canvas.Children.Add(_small);
 
         var menu = new ContextMenu();
@@ -567,8 +552,9 @@ public sealed class NotchWindow : Window
         menu.Items.Add(tools);
         menu.Items.Add(new Separator());
         menu.Items.Add(Item("Windows Settings", () => ToolsMenu.WindowsSettings()));
+        menu.Items.Add(Item("Customise clock notch", () => { Collapse(); App.Instance.ShowClockSettings(); }));
         menu.Items.Add(Item("DeskShell settings", () => App.Instance.ShowSettings()));
-        menu.Opened += (_, _) => _menuOpen = true;
+        menu.Opened += (_, _) => { _hoverTimer.Stop(); _menuOpen = true; };
         menu.Closed += (_, _) => _menuOpen = false;
         _body.ContextMenu = menu;
         _body.MouseLeftButtonUp += (_, _) =>
@@ -596,7 +582,7 @@ public sealed class NotchWindow : Window
     void UpdateClock()
     {
         var now = DateTime.Now;
-        _clock.Text = now.ToString(_style.Seconds ? "HH:mm:ss" : "HH:mm");
+        _small.UpdateTime(now);
         _headDate.Text = now.ToString("dddd, d MMM");
         // Wake again exactly when the shown time changes.
         _clockTimer.Interval = _style.Seconds ? TimeSpan.FromMilliseconds(1000 - now.Millisecond + 5)
@@ -629,6 +615,7 @@ public sealed class NotchWindow : Window
 
     void UpdateSide()
     {
+        if (!Face.Activity) return;
         _speakers.Children.Clear();
         if (InCall)
         {
@@ -726,7 +713,8 @@ public sealed class NotchWindow : Window
         _panel.Margin = new Thickness(0);
 
         // Header: the tab's icon and name, today's date; colours, settings and close on the right.
-        var badge = new Border { Width = 28, Height = 28, CornerRadius = new CornerRadius(8), Background = UI.Text, Child = _headGlyph };
+        var badge = new Border { Width = 28, Height = 28, CornerRadius = new CornerRadius(8), Background = UI.Accent, Child = _headGlyph };
+        _headGlyph.Foreground = ThemeManager.Brushes.OnAccent;
         _headTitle.Margin = new Thickness(11, 0, 0, 0);
         var divider = new Border { Width = 1, Height = 18, Background = UI.Faint, Margin = new Thickness(16, 0, 16, 0) };
         var left = new StackPanel { Orientation = Orientation.Horizontal, Children = { badge, _headTitle, divider, _headDate } };
@@ -738,13 +726,18 @@ public sealed class NotchWindow : Window
             Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
             Children =
             {
+                HeaderButton("\uE70F", "Edit bar", BeginTabEdit),
                 colours,
                 HeaderButton("", "Windows Settings", () => { Collapse(); ToolsMenu.WindowsSettings(); }),
                 HeaderButton("", "DeskShell settings", () => { Collapse(); App.Instance.ShowSettings(); }),
                 HeaderButton("", "Close", () => Collapse())
             }
         };
-        var header = new Grid { Margin = new Thickness(20, 14, 16, 0), Children = { left, right } };
+        _editActions.Children.Add(UI.Pill("Cancel", EndTabEdit));
+        _editActions.Children.Add(UI.Pill("Done", SaveTabEdit, primary: true));
+        foreach (Button action in _editActions.Children) action.Focusable = true;
+        var header = new Grid { Margin = new Thickness(20, 14, 16, 0), Children = { left, right, _editActions } };
+        _headerActions = right;
         _panel.Children.Add(header);
 
         _pageHost.Margin = new Thickness(14, 12, 14, 10);
@@ -756,12 +749,15 @@ public sealed class NotchWindow : Window
             Background = UI.Card,
             BorderBrush = UI.CardEdge,
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(26),
+            CornerRadius = new CornerRadius(17),
             Padding = new Thickness(6),
             HorizontalAlignment = HorizontalAlignment.Center,
             Margin = new Thickness(0, 0, 0, 14),
-            Child = _tabs
+            MaxWidth = BigW - 24,
+            Child = new Viewbox { Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly,
+                Child = new Grid { Children = { _tabs, _dropMarker } } }
         };
+        WireTabDrag();
         Grid.SetRow(bar, 2);
         _panel.Children.Add(bar);
         BuildTabs();
@@ -783,40 +779,50 @@ public sealed class NotchWindow : Window
 
     void BuildTabs()
     {
+        if (_source >= 0) ClearDrag();
         _tabs.Children.Clear();
-        var ids = _style.Tabs.Where(id => id != "call" && NotchPage.All.Any(t => t.Id == id)).ToList();
-        if (!ids.Contains("home")) ids.Insert(0, "home");
+        var ids = (_tabDraft ?? _style.Tabs).Prepend("home").Distinct()
+            .Where(id => id != "call" && (id != "sage" || App.Settings.Sage) && NotchPage.All.Any(t => t.Id == id)).ToList();
         if (InCall) ids.Insert(1, "call"); // only while you're in a call
         foreach (var id in ids)
         {
             var (_, title, glyph) = NotchPage.All.First(t => t.Id == id);
             var icon = UI.Glyph(glyph, 14, UI.Dim);
-            var bg = new Border { Width = 38, Height = 38, CornerRadius = new CornerRadius(19), Background = Brushes.Transparent, Child = icon, Tag = id };
-            var button = new Button { Content = bg, Template = UI.Bare(), Cursor = Cursors.Hand, Focusable = false, ToolTip = title, Margin = new Thickness(1, 0, 1, 0) };
+            var bg = new Border { Width = 36, Height = 36, CornerRadius = new CornerRadius(10), Background = Brushes.Transparent, Child = icon, Tag = id };
+            var button = new Button { Content = bg, Template = UI.Bare(), Cursor = Cursors.Hand, Focusable = _tabDraft != null, ToolTip = title, Margin = new Thickness(1, 0, 1, 0) };
             System.Windows.Automation.AutomationProperties.SetName(button, title);
             button.MouseEnter += (_, _) => { if (_page?.Id != id) bg.Background = UI.Raised; };
             button.MouseLeave += (_, _) => { if (_page?.Id != id) bg.Background = Brushes.Transparent; };
-            button.Click += (_, _) => ShowTab(id);
+            button.Click += (_, _) =>
+            {
+                if (_tabDraft != null) return;
+                ShowTab(id);
+                if (_page is AppsPage) FocusAppsSearch();
+            };
             _tabs.Children.Add(button);
         }
+        if (_tabDraft != null) return;
         _tabs.Children.Add(new Border { Width = 1, Height = 22, Background = UI.Faint, Margin = new Thickness(6, 0, 6, 0) });
 
         // + : choose which tabs the bar shows
         var add = HeaderButton("", "Choose tabs", () => { });
         add.Margin = new Thickness(0, 0, 2, 0);
-        ((Border)add.Content).Width = ((Border)add.Content).Height = 38;
-        ((Border)add.Content).CornerRadius = new CornerRadius(19);
+        ((Border)add.Content).Width = ((Border)add.Content).Height = 36;
+        ((Border)add.Content).CornerRadius = new CornerRadius(10);
         var menu = new ContextMenu();
-        foreach (var (id, title, _) in NotchPage.All.Where(t => t.Id is not "home" and not "call"))
+        menu.Items.Add(Item("Edit bar", BeginTabEdit));
+        var layout = new MenuItem { Header = "Reorder tabs in Settings" };
+        layout.Click += (_, _) => { Collapse(); App.Instance.ShowBarSettings(); };
+        menu.Items.Add(layout);
+        menu.Items.Add(new Separator());
+        foreach (var (id, title, _) in NotchPage.All.Where(t => t.Id is not "home" and not "call" && (t.Id != "sage" || App.Settings.Sage)))
         {
-            var item = new MenuItem { Header = title, IsCheckable = true, IsChecked = ids.Contains(id), StaysOpenOnClick = true };
+            var item = new MenuItem { Header = title, IsCheckable = true, IsChecked = ids.Contains(id) };
             item.Click += (_, _) =>
             {
-                var tabs = NotchPage.All.Select(t => t.Id).Where(t => t == "home" || (t == id ? item.IsChecked : _style.Tabs.Contains(t))).ToList();
-                _style.Tabs = tabs;
-                App.Settings.Save();
-                BuildTabs();
-                MarkTab();
+                var tabs = _style.Tabs.Where(tab => tab != id).ToList();
+                if (item.IsChecked) tabs.Add(id);
+                App.Instance.UpdateNotchTabs(tabs);
             };
             menu.Items.Add(item);
         }
@@ -836,14 +842,25 @@ public sealed class NotchWindow : Window
         _tabs.Children.Add(add);
     }
 
+    internal void RefreshTabs()
+    {
+        if (_tabDraft != null) EndTabEdit();
+        BuildTabs();
+        var id = _page?.Id;
+        if (id != null && !_tabs.Children.OfType<Button>().Any(button => button.Content is Border { Tag: string tab } && tab == id))
+            ShowTab("home");
+        else
+            MarkTab();
+    }
+
     void MarkTab()
     {
         foreach (var button in _tabs.Children.OfType<Button>())
         {
             if (button.Content is not Border { Tag: string id } bg) continue;
             var on = _page?.Id == id;
-            bg.Background = on ? UI.Text : Brushes.Transparent;
-            ((TextBlock)bg.Child).Foreground = on ? UI.Background : UI.Dim;
+            bg.Background = on ? UI.Accent : Brushes.Transparent;
+            ((TextBlock)bg.Child).Foreground = on ? ThemeManager.Brushes.OnAccent : UI.Dim;
         }
     }
 
@@ -856,6 +873,20 @@ public sealed class NotchWindow : Window
         _headTitle.Text = page.Title;
         MarkTab();
         page.Refresh();
+    }
+
+    // Only an explicit tab selection or hotkey should take the keyboard. Hovering
+    // can reopen the last page while the user is still typing in another app.
+    void FocusAppsSearch()
+    {
+        if (_page is not AppsPage apps || !_expanded) return;
+        TakeFocus();
+        apps.FocusSearch();
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (_expanded && _page == apps && IsActive && _tabDraft == null && !_pageHost.IsKeyboardFocusWithin)
+                apps.FocusSearch();
+        }, DispatcherPriority.Input);
     }
 
     UIElement BuildColourPicker()
@@ -891,7 +922,7 @@ public sealed class NotchWindow : Window
                 ((Border)b.Content).BorderBrush = string.Equals((string)b.Tag, current, StringComparison.OrdinalIgnoreCase) ? UI.Text : Brushes.Transparent;
         }
 
-        Row("EDGE GLOW", () => _style.GlowColor, hex => { _style.GlowColor = hex; ApplyGlowColour(); });
+        Row("EDGE GLOW", () => _style.GlowColor, hex => { _style.GlowColor = hex; App.Instance.RefreshNotchGlows(); });
         // The accent is the theme's (Settings → Theme has the rest of the colours).
         Row("ACCENT", () => ThemeManager.ToHex(ThemeManager.Current.Accent), hex =>
         {
@@ -901,15 +932,18 @@ public sealed class NotchWindow : Window
             ThemeManager.Refresh(); // everything redraws in the new colour
         });
 
-        var breathing = UI.Pill(BreathingText(), () => { });
-        breathing.Margin = new Thickness(0, 12, 0, 0);
-        breathing.HorizontalAlignment = HorizontalAlignment.Left;
-        breathing.Click += (_, _) =>
+        var motion = UI.Pill(MotionText(), () => { });
+        motion.Margin = new Thickness(0, 12, 0, 0);
+        motion.HorizontalAlignment = HorizontalAlignment.Left;
+        void UpdateMotionLabel() =>
+            ((TextBlock)((StackPanel)((Border)motion.Content).Child).Children[^1]).Text = MotionText();
+        _colours.Opened += (_, _) => UpdateMotionLabel();
+        motion.Click += (_, _) =>
         {
             _style.Breathing = !_style.Breathing;
             App.Settings.Save();
-            if (!_expanded) StartBreathing(); // shows the change once the panel closes otherwise
-            ((TextBlock)((StackPanel)((Border)breathing.Content).Child).Children[^1]).Text = BreathingText();
+            App.Instance.RefreshNotchGlows();
+            UpdateMotionLabel();
         };
         var popups = UI.Pill(PopupsText(), () => { });
         popups.Margin = new Thickness(8, 12, 0, 0);
@@ -920,7 +954,10 @@ public sealed class NotchWindow : Window
             App.Instance.ApplyBanners(); // without the notch's pop-ups, Windows' banners come back
             ((TextBlock)((StackPanel)((Border)popups.Content).Child).Children[^1]).Text = PopupsText();
         };
-        stack.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Children = { breathing, popups } });
+        stack.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Children = { motion, popups } });
+        var effects = UI.Pill("Glow effects and speed", () => { Collapse(); App.Instance.ShowClockSettings(); });
+        effects.Margin = new Thickness(0, 8, 0, 0);
+        stack.Children.Add(effects);
 
         return new Border
         {
@@ -934,10 +971,8 @@ public sealed class NotchWindow : Window
         };
     }
 
-    string BreathingText() => _style.Breathing ? "Breathing: on" : "Breathing: off";
+    string MotionText() => _style.Breathing ? "Motion on" : "Motion off";
     string PopupsText() => _style.Popups ? "Pop-ups: on" : "Pop-ups: off";
-
-    void ApplyGlowColour() => _glowWin.SetColour(UI.Parse(_style.GlowColor, Color.FromRgb(0xE0, 0x40, 0xFB)));
 
     // ---------- opening and closing ----------
 
@@ -950,7 +985,8 @@ public sealed class NotchWindow : Window
             return;
         }
         Expand();
-        TakeFocus();
+        if (_page is AppsPage) FocusAppsSearch();
+        else TakeFocus();
     }
 
     void Expand()
@@ -963,44 +999,56 @@ public sealed class NotchWindow : Window
             // Grow straight from the notification into Home.
             _popTimer?.Stop();
             _inPop = false;
-            BeginAnimation(PopProgressProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(380)));
+            AnimateTo(PopProgressProperty, 0, 200);
         }
-        StopBreathing();
+        HideGlow();
         SetSize(true);
         _panel.Visibility = Visibility.Visible;
         ShowTab(_page?.Id ?? "home");
         _tickTimer.Start();
-        var open = new DoubleAnimation(1, TimeSpan.FromMilliseconds(380))
+        AnimateTo(ProgressProperty, 1, 200);
+    }
+
+    void AnimateTo(DependencyProperty property, double target, int milliseconds, Action? finished = null)
+    {
+        var current = (double)GetValue(property);
+        var duration = SystemParameters.ClientAreaAnimation ? milliseconds * Math.Abs(target - current) : 0;
+        if (duration < 1)
         {
-            EasingFunction = new BackEase { Amplitude = 0.18, EasingMode = EasingMode.EaseOut }
-        };
-        BeginAnimation(ProgressProperty, open);
+            BeginAnimation(property, null);
+            SetValue(property, target);
+            finished?.Invoke();
+            return;
+        }
+        var animation = new DoubleAnimation(current, target, TimeSpan.FromMilliseconds(duration))
+            { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
+        if (finished != null) animation.Completed += (_, _) => finished();
+        BeginAnimation(property, animation);
     }
 
     void Collapse(bool giveFocusBack = true)
     {
         if (!_expanded) return;
+        if (_tabDraft != null) EndTabEdit();
         _expanded = false;
         _hoverTimer.Stop();
         _leaveTimer.Stop();
         _tickTimer.Stop();
         _colours.IsOpen = false;
-        if (giveFocusBack && IsActive && _previousForeground != IntPtr.Zero) Native.SetForegroundWindow(_previousForeground);
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (IsKeyboardFocusWithin) Keyboard.ClearFocus();
+        FocusManager.SetFocusedElement(this, null);
+        if (hwnd != IntPtr.Zero) Native.MakeNonActivating(hwnd);
+        if (giveFocusBack && GetForegroundWindow() == hwnd && _previousForeground != IntPtr.Zero)
+            Native.SetForegroundWindow(_previousForeground);
         _previousForeground = IntPtr.Zero;
-        Keyboard.ClearFocus();
-        var close = new DoubleAnimation(0, TimeSpan.FromMilliseconds(240))
-        {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut }
-        };
-        close.Completed += (_, _) =>
+        AnimateTo(ProgressProperty, 0, 155, () =>
         {
             if (_expanded) return;
             _panel.Visibility = Visibility.Collapsed;
             SetSize(false);
-            StartBreathing();
-            App.Instance.TrimMemorySoon();
-        };
-        BeginAnimation(ProgressProperty, close);
+            RefreshGlow();
+        });
     }
 
     // ---------- a tray app's own menu ----------
@@ -1087,20 +1135,34 @@ public sealed class NotchWindow : Window
     /// <summary>Typing in the panel: take the keyboard (and give it back to your app when the panel closes).</summary>
     void TakeFocus()
     {
-        if (IsActive) return;
-        _previousForeground = GetForegroundWindow();
-        WindowManagement.WmNative.Activate(new WindowInteropHelper(this).Handle);
+        if (!_expanded || !IsVisible) return;
+        var hwnd = new WindowInteropHelper(this).Handle;
+        Native.AllowActivation(hwnd);
+        var foreground = GetForegroundWindow();
+        if (foreground == hwnd) return;
+        _previousForeground = foreground;
+        WindowManagement.WmNative.Activate(hwnd);
     }
 
     /// <summary>Sizes the window for the open panel (big), a notification, or the small notch.</summary>
     void SetSize(bool big)
     {
-        _winW = (big ? BigW : _inPop ? PopW : SmallW) + 2 * Ear + 2 * Room;
-        _winH = (big ? BigH : _inPop ? PopH : SmallH) + Room;
+        _winW = (big ? BigW : _inPop ? PopW : Face.Width) + 2 * Ear + 2 * Room;
+        _winH = (big ? BigH : _inPop ? PopH : Face.Height) + Room;
         Width = _winW;
         Height = _winH;
         _canvas.Width = _winW;
         _canvas.Height = _winH;
+        _body.Width = _winW;
+        _body.Height = _winH;
+        Canvas.SetLeft(_small, (_winW - Face.Width) / 2);
+        _pop.Width = PopW;
+        _pop.Height = PopH;
+        Canvas.SetLeft(_pop, (_winW - PopW) / 2);
+        _popClipOrigin.X = (PopW - _winW) / 2;
+        var panelLeft = (_winW - BigW) / 2;
+        Canvas.SetLeft(_panel, panelLeft);
+        _clipOrigin.X = -panelLeft;
         Place();
         Layout();
     }
@@ -1137,33 +1199,20 @@ public sealed class NotchWindow : Window
         var p = Progress;
         var m = PopProgress;
         // Small → (a notification's size) → the open panel
-        var w0 = SmallW + (PopW - SmallW) * m;
-        var h0 = SmallH + (PopH - SmallH) * m;
-        var r0 = SmallR + (PopR - SmallR) * Math.Clamp(m, 0, 1);
+        var w0 = Face.Width + (PopW - Face.Width) * m;
+        var h0 = Face.Height + (PopH - Face.Height) * m;
+        var r0 = Face.Radius + (PopR - Face.Radius) * Math.Clamp(m, 0, 1);
         var w = w0 + (BigW - w0) * p;
         var h = h0 + (BigH - h0) * p;
         var r = r0 + (BigR - r0) * Math.Clamp(p, 0, 1);
         var left = (_winW - (w + 2 * Ear)) / 2;
 
-        _body.Data = NotchShape.Fill(left, w, h, Ear, r);
-        if (p <= 0.0001 && m <= 0.0001 && !_expanded) _glowWin.SetEdge(NotchShape.Edge(left, w, h, Ear, r));
+        _outline.Resize(left, w, h, Ear, r);
 
-        Canvas.SetLeft(_small, left + Ear);
-        _small.Width = w;
         _small.Opacity = Math.Clamp(1 - p * 4, 0, 1) * Math.Clamp(1 - m * 3, 0, 1);
 
-        Canvas.SetLeft(_pop, left + Ear);
-        _pop.Width = w;
-        _pop.Height = h;
         _pop.Opacity = Math.Clamp((m - 0.45) / 0.45, 0, 1) * Math.Clamp(1 - p * 4, 0, 1);
-        _pop.Clip = new RectangleGeometry(new Rect(0, 0, w, h));
-
-        var panelLeft = (_winW - BigW) / 2;
-        Canvas.SetLeft(_panel, panelLeft);
-        Canvas.SetTop(_panel, 0);
         _panel.Opacity = Math.Clamp((p - 0.45) / 0.45, 0, 1);
-        // Keep the panel inside the growing shape.
-        _panel.Clip = NotchShape.Fill(left - panelLeft, w, h, Ear, r);
     }
 
     bool _drawerOpen;
@@ -1183,9 +1232,9 @@ public sealed class NotchWindow : Window
         {
             EndPop(animate: false);
             Collapse(giveFocusBack: false);
-            StopBreathing();
+            HideGlow();
         }
-        else if (!_expanded) StartBreathing();
+        else if (!_expanded) RefreshGlow();
     }
 
     public void ForceClose()
