@@ -18,7 +18,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <None Include="../../spicetify/deskshell.js" Link="spicetify/deskshell.js" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../spicetify/Install.ps1" Link="spicetify/Install.ps1" CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="ManagedShell" Version="0.0.374" />
+    <PackageReference Include="QRCoder" Version="1.10.0" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.12" />
     <PackageReference Include="System.Management" Version="10.0.0" />
   </ItemGroup>

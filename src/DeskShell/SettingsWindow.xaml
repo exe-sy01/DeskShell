@@ -374,6 +374,107 @@
                             <TextBlock Grid.Column="2" Style="{StaticResource Label}" HorizontalAlignment="Right" Text="{Binding Value, ElementName=DockHeight, StringFormat={}{0:0}}" />
                         </Grid>
 
+                        <TextBlock Style="{StaticResource Section}" Text="Light and dark mode" />
+                        <TextBlock Style="{StaticResource Note}" Text="The sun or moon switches Windows mode. Find it beside Edit bar in the shell or add it to the dock under Button order." />
+                        <CheckBox x:Name="MatchWindowsMode" Style="{StaticResource SettingSwitch}" Margin="0,4,0,4"
+                                  Content="Match DeskShell to Windows mode" />
+                        <TextBlock Style="{StaticResource Note}" Text="Keep your Appearance colours in the matching mode and use Light or Black in the other." />
+                        <CheckBox x:Name="SyncWallpaper" Style="{StaticResource SettingSwitch}" Margin="0,4,0,10"
+                                  Content="Sync Wallpaper Engine" Checked="WallpaperOptionsChanged" Unchecked="WallpaperOptionsChanged" />
+                        <Border x:Name="WallpaperOptions" Style="{StaticResource SettingsCard}" Visibility="Collapsed">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource Note}" Text="Keep Wallpaper Engine running. After saving, switch modes from the shell, dock or Dark mode tile to change wallpapers." />
+                                <Grid Style="{StaticResource Row}">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="112"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                    <TextBlock Style="{StaticResource Label}" Text="Switch using" />
+                                    <ComboBox x:Name="WallpaperSource" Grid.Column="1" Style="{StaticResource Choices}" AutomationProperties.Name="Wallpaper source" SelectionChanged="WallpaperOptionsChanged">
+                                        <ComboBoxItem Content="Wallpapers · per display" />
+                                        <ComboBoxItem Content="Display profiles · all displays" />
+                                    </ComboBox>
+                                </Grid>
+                                <StackPanel x:Name="WallpaperFiles" IsVisibleChanged="WallpaperFilesVisibleChanged">
+                                    <StackPanel.Resources>
+                                        <Style x:Key="WallpaperChoice" TargetType="ComboBox" BasedOn="{StaticResource Choices}">
+                                            <Setter Property="SelectedValuePath" Value="File" />
+                                            <Setter Property="TextSearch.TextPath" Value="Title" />
+                                            <Setter Property="MaxDropDownHeight" Value="396" />
+                                            <Setter Property="VirtualizingPanel.IsVirtualizing" Value="True" />
+                                            <Setter Property="VirtualizingPanel.VirtualizationMode" Value="Recycling" />
+                                            <Setter Property="VirtualizingPanel.ScrollUnit" Value="Pixel" />
+                                            <Setter Property="ItemsPanel">
+                                                <Setter.Value>
+                                                    <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
+                                                </Setter.Value>
+                                            </Setter>
+                                            <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
+                                            <Setter Property="ItemTemplate">
+                                                <Setter.Value>
+                                                    <DataTemplate>
+                                                        <Grid MaxWidth="400" Background="Transparent" ToolTipService.InitialShowDelay="400">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition />
+                                                            </Grid.ColumnDefinitions>
+                                                            <Grid.ToolTip>
+                                                                <ToolTip Placement="Right">
+                                                                    <StackPanel MaxWidth="210">
+                                                                        <Image x:Name="LargerPreview" Source="{Binding Thumbnail, IsAsync=True}"
+                                                                               Width="160" Stretch="Uniform" Margin="0,2,0,6" />
+                                                                        <TextBlock Text="{Binding Title}" TextWrapping="Wrap" />
+                                                                    </StackPanel>
+                                                                </ToolTip>
+                                                            </Grid.ToolTip>
+                                                            <Grid x:Name="PreviewFrame" Width="56" Height="56" Margin="0,4,12,4">
+                                                                <Border CornerRadius="6" Background="{DynamicResource RaisedBrush}" />
+                                                                <TextBlock x:Name="MissingPreview" Style="{StaticResource Icon}" Text="&#xEB9F;"
+                                                                           Foreground="{DynamicResource TextDimBrush}" Visibility="Collapsed" />
+                                                                <Image x:Name="WallpaperThumb" Source="{Binding Thumbnail, IsAsync=True}"
+                                                                       Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality">
+                                                                    <Image.Clip>
+                                                                        <RectangleGeometry Rect="0,0,56,56" RadiusX="6" RadiusY="6" />
+                                                                    </Image.Clip>
+                                                                </Image>
+                                                            </Grid>
+                                                            <TextBlock Grid.Column="1" Text="{Binding Title}" VerticalAlignment="Center"
+                                                                       TextTrimming="CharacterEllipsis" />
+                                                        </Grid>
+                                                        <DataTemplate.Triggers>
+                                                            <Trigger SourceName="WallpaperThumb" Property="Source" Value="{x:Null}">
+                                                                <Setter TargetName="MissingPreview" Property="Visibility" Value="Visible" />
+                                                            </Trigger>
+                                                            <DataTrigger Binding="{Binding File}" Value="">
+                                                                <Setter TargetName="MissingPreview" Property="Text" Value="&#xE738;" />
+                                                            </DataTrigger>
+                                                        </DataTemplate.Triggers>
+                                                    </DataTemplate>
+                                                </Setter.Value>
+                                            </Setter>
+                                        </Style>
+                                    </StackPanel.Resources>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="112"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                        <TextBlock Style="{StaticResource Label}" Text="Search" />
+                                        <TextBox x:Name="WallpaperSearch" Grid.Column="1" Style="{StaticResource Field}" Margin="0,6" AutomationProperties.Name="Filter wallpapers by name or Workshop ID" TextChanged="WallpaperSearchChanged" />
+                                    </Grid>
+                                    <TextBlock x:Name="WallpaperCount" Style="{StaticResource Note}" Margin="0,4,0,10" />
+                                    <TextBlock x:Name="DisplayCount" FontSize="15" FontWeight="SemiBold" />
+                                    <TextBlock Style="{StaticResource Note}" Margin="0,4,0,0" Text="Choose wallpapers for each screen or leave a mode unchanged. Disconnected displays keep their choices." />
+                                    <StackPanel x:Name="DisplayChoices" />
+                                </StackPanel>
+                                <StackPanel x:Name="WallpaperProfiles" Visibility="Collapsed">
+                                    <TextBlock Style="{StaticResource Note}" Margin="0,6" Text="Enter the exact profile names saved in Wallpaper Engine’s Displays menu." />
+                                    <Grid>
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="112"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                        <TextBlock Style="{StaticResource Label}" Text="Light profile" />
+                                        <TextBox x:Name="LightProfile" Grid.Column="1" Style="{StaticResource Field}" Margin="0,6" AutomationProperties.Name="Light display profile" />
+                                        <TextBlock Grid.Row="1" Style="{StaticResource Label}" Text="Dark profile" />
+                                        <TextBox x:Name="DarkProfile" Grid.Row="1" Grid.Column="1" Style="{StaticResource Field}" Margin="0,6" AutomationProperties.Name="Dark display profile" />
+                                    </Grid>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
                         <TextBlock Style="{StaticResource Section}" Text="System controls" />
                         <CheckBox x:Name="DockSystem" Style="{StaticResource SettingSwitch}" Margin="0,4,0,10" Content="Show system controls in the dock" />
                         <StackPanel IsEnabled="{Binding IsChecked, ElementName=DockSystem}">
@@ -468,6 +569,13 @@
                                   Content="Use DeskShell's terminal for Tools, the app drawer and Open in Terminal (off: Windows Terminal)" />
                         <CheckBox x:Name="SageOn" Style="{StaticResource SettingSwitch}" Margin="0,0,0,10"
                                   Content="Sage (PCAssistant): a notch tab, voice pop-ups and approvals when it's installed (off: DeskShell leaves it alone)" />
+                        <CheckBox x:Name="AutoInstallSpicetify" Style="{StaticResource SettingSwitch}" Margin="0,0,0,4"
+                                  Content="Automatically install and update the Spotify extension when Spicetify is detected" />
+                        <DockPanel Margin="52,0,0,12">
+                            <Button DockPanel.Dock="Right" x:Name="CheckSpicetify" Style="{StaticResource PillButton}"
+                                    Content="Check now" Margin="12,0,0,0" Click="CheckSpicetify_Click" />
+                            <TextBlock x:Name="SpicetifyStatus" Style="{StaticResource Note}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                        </DockPanel>
                         <CheckBox x:Name="FileSearch" Style="{StaticResource SettingSwitch}" Margin="0,0,0,4"
                                   Content="Search files: index every file and folder name on the NTFS drives, found as you type" />
                         <TextBlock Style="{StaticResource Note}" Margin="52,0,0,10"

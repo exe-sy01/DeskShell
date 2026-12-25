@@ -40,6 +40,9 @@ public static class ToolsMenu
             menu.Items.Add(item);
         }
 
+        var centre = new MenuItem { Header = "Control centre" };
+        centre.Click += (_, _) => { beforeRun?.Invoke(); App.Instance.OpenCentre(); };
+        menu.Items.Add(centre);
         Shell("Terminal", null);
         Shell("Terminal (admin)", null, admin: true);
         var powerShell = NewestPowerShell().EndsWith("pwsh.exe", StringComparison.OrdinalIgnoreCase) ? "pwsh" : "powershell";

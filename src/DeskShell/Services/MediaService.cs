@@ -4,19 +4,31 @@ using Windows.Media.Control;
 
 namespace DeskShell.Services;
 
-public sealed record NowPlaying(string Title, string Artist, bool IsPlaying, BitmapImage? Art);
+public sealed record NowPlaying(string Title, string Artist, bool IsPlaying, BitmapImage? Art)
+{
+    internal SpotifyTrack? Spotify { get; init; }
+    internal string Byline => string.Join("  ·  ", new[]
+    {
+        Spotify?.Artist is { Length: > 0 } names ? names : Artist, Spotify?.Album
+    }.Where(s => !string.IsNullOrWhiteSpace(s)).Distinct());
+}
 
 /// <summary>Follows whatever app Windows considers the current media session (Spotify, browsers, etc.).</summary>
-public sealed class MediaService
+public sealed class MediaService : IDisposable
 {
+    internal SpotifyLink SpotifyLink { get; } = new();
+    internal SpotifyUpdate? Spotify => SpotifyLink.Current;
     GlobalSystemMediaTransportControlsSessionManager? _manager;
     GlobalSystemMediaTransportControlsSession? _session;
+    int _reportedMatch;
 
-    /// <summary>Raised on a background thread whenever the track or play state changes.</summary>
+    /// <summary>May run off the UI thread. Raised for track, playback or Spotify detail changes.</summary>
     public event Action? Changed;
 
     public async Task StartAsync()
     {
+        SpotifyLink.Changed += OnSpotifyChanged;
+        SpotifyLink.Start();
         try
         {
             _manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
@@ -27,6 +39,22 @@ public sealed class MediaService
         {
             Log.Error("Media sessions are unavailable", ex);
         }
+    }
+
+    void OnSpotifyChanged() => Changed?.Invoke();
+
+    public void Dispose()
+    {
+        SpotifyLink.Changed -= OnSpotifyChanged;
+        SpotifyLink.Dispose();
+    }
+
+    internal static SpotifyTrack? Match(string appId, string title, SpotifyTrack? track)
+    {
+        if (track == null || !(appId.Equals("Spotify.exe", StringComparison.OrdinalIgnoreCase)
+            || appId.StartsWith("SpotifyAB.SpotifyMusic_", StringComparison.OrdinalIgnoreCase))) return null;
+        return string.Join(' ', title.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+            .Equals(track.Title, StringComparison.OrdinalIgnoreCase) ? track : null;
     }
 
     void AttachSession()
@@ -76,7 +104,10 @@ public sealed class MediaService
                 art.Freeze();
             }
 
-            return new NowPlaying(props.Title, props.Artist ?? "", playing, art);
+            var details = Match(session.SourceAppUserModelId, props.Title, Spotify?.Track);
+            if (details != null && Interlocked.Exchange(ref _reportedMatch, 1) == 0)
+                Log.Info("Spicetify details matched the Windows media session");
+            return new NowPlaying(props.Title, props.Artist ?? "", playing, art) { Spotify = details };
         }
         catch (Exception ex)
         {

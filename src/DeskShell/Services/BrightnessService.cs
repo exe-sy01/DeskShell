@@ -81,14 +81,39 @@ internal static class BrightnessService
         }
     }
 
-    static List<int> ForEachExternal(Func<IntPtr, int?> action)
+    [DllImport("dxva2.dll")] static extern bool GetVCPFeatureAndVCPFeatureReply(IntPtr monitor, byte code, out uint type, out uint current, out uint maximum);
+    [DllImport("dxva2.dll")] static extern bool SetVCPFeature(IntPtr monitor, byte code, uint value);
+
+    internal static Task<int?> MonitorValue(nint screen, byte code, int? set = null) => Task.Run(async () =>
+    {
+        await Gate.WaitAsync();
+        try
+        {
+            var values = ForEachExternal(m =>
+            {
+                if (!GetVCPFeatureAndVCPFeatureReply(m, code, out _, out var current, out var maximum)) return null;
+                if (code != 0x60 && maximum == 0) return null;
+                if (set is { } requested)
+                {
+                    var raw = code == 0x60 ? (uint)requested : (uint)Math.Round(Math.Clamp(requested, 0, 100) * maximum / 100d);
+                    return SetVCPFeature(m, code, raw) ? requested : null;
+                }
+                return code == 0x60 ? (int)current : (int)Math.Round(current * 100d / maximum);
+            }, screen);
+            return values.Count == 1 ? (int?)values[0] : null;
+        }
+        finally { Gate.Release(); }
+    });
+
+    static List<int> ForEachExternal(Func<IntPtr, int?> action, nint? only = null)
     {
         var results = new List<int>();
         foreach (var screen in AppBarScreen.FromAllScreens())
         {
             try
             {
-                if (!GetNumberOfPhysicalMonitorsFromHMONITOR(screen.HMonitor, out var count) || count == 0) continue;
+                if (only != null && screen.HMonitor != only) continue;
+                if (!GetNumberOfPhysicalMonitorsFromHMONITOR(screen.HMonitor, out var count) || count == 0 || only != null && count != 1) continue;
                 var monitors = new PHYSICAL_MONITOR[count];
                 if (!GetPhysicalMonitorsFromHMONITOR(screen.HMonitor, count, monitors)) continue;
                 try

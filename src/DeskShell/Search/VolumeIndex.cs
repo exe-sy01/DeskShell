@@ -315,31 +315,35 @@ public sealed class VolumeIndex
         if (!force && _pending.Count < 4000 && Environment.TickCount64 - _lastMerge < 60_000) return;
         _lastMerge = Environment.TickCount64;
 
-        var add = new List<int>(_pending.Count);
+        // Only the pending batch needs a temporary array. A full replacement of _sorted
+        // would allocate tens of MB per drive even for one rename every minute.
+        var added = new int[_pending.Count];
+        var count = 0;
         foreach (var slot in _pending)
-            if ((_flags[slot] & InUse) != 0) add.Add(slot);
-        var added = add.ToArray();
+            if ((_flags[slot] & InUse) != 0) added[count++] = slot;
+        if (count != added.Length) Array.Resize(ref added, count);
         SortByName(added);
 
-        // One pass: the old list without stale entries (freed, or waiting in pending), merged with the new ones.
-        var merged = new int[_count + 16];
-        int a = 0, b = 0, n = 0;
-        while (true)
+        // Compact survivors forward, then merge backwards into the free tail.
+        var kept = 0;
+        for (var i = 0; i < _sortedCount; i++)
         {
-            while (a < _sortedCount && (_flags[_sorted[a]] & (InUse | Unsorted)) != InUse) a++;
-            if (a >= _sortedCount && b >= added.Length) break;
-            int next;
-            if (a >= _sortedCount) next = added[b++];
-            else if (b >= added.Length) next = _sorted[a++];
-            else next = CompareSlots(_sorted[a], added[b]) <= 0 ? _sorted[a++] : added[b++];
-            if (n == merged.Length) Array.Resize(ref merged, n * 2);
-            merged[n++] = next;
+            var slot = _sorted[i];
+            if ((_flags[slot] & (InUse | Unsorted)) == InUse) _sorted[kept++] = slot;
+        }
+        _sortedCount = kept + count;
+        if (_sorted.Length < _sortedCount)
+            Array.Resize(ref _sorted, _sortedCount + Math.Max(1024, _sortedCount / 64));
+        while (count > 0)
+        {
+            var end = kept + count - 1;
+            if (kept > 0 && CompareSlots(_sorted[kept - 1], added[count - 1]) > 0)
+                _sorted[end] = _sorted[--kept];
+            else _sorted[end] = added[--count];
         }
         foreach (var slot in _pending) _flags[slot] &= unchecked((byte)~Unsorted);
         _pending.Clear();
         if (_pending.Capacity > 65536) _pending.TrimExcess();
-        _sorted = merged;
-        _sortedCount = n;
     }
 
     /// <summary>After a full build: sort everything once (call with the write lock held).</summary>
@@ -652,8 +656,8 @@ public sealed class VolumeIndex
             index._pool = new byte[Math.Max(1 << 16, poolUsed + poolUsed / 32)];
             stream.ReadExactly(index._pool.AsSpan(0, poolUsed));
             index._poolUsed = poolUsed;
-            index._sorted = new int[sortedCount];
-            stream.ReadExactly(MemoryMarshal.AsBytes(index._sorted.AsSpan()));
+            index._sorted = new int[sortedCount + sortedCount / 64];
+            stream.ReadExactly(MemoryMarshal.AsBytes(index._sorted.AsSpan(0, sortedCount)));
             index._sortedCount = sortedCount;
             index._slots = slots;
             index.Rebuild();
@@ -673,7 +677,8 @@ public sealed class VolumeIndex
         _count = 0;
         for (var slot = 0; slot < _slots; slot++)
             if ((_flags[slot] & InUse) != 0) _count++;
-        _table = new int[2048];
+        // Also populate the lookup for small snapshots where RightSizeTable would skip resizing.
+        _table = Array.Empty<int>();
         RightSizeTable();
         _free.Clear();
         for (var slot = _slots - 1; slot >= 0; slot--)

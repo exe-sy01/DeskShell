@@ -76,12 +76,14 @@ public sealed class SystemToggles
         return key?.GetValue("AppsUseLightTheme") is int light && light == 0;
     }
 
-    public static void SetDarkMode(bool dark)
+    public static Task<string?> SetDarkModeAsync(bool dark)
     {
         using var key = Registry.CurrentUser.CreateSubKey(PersonalizeKey);
         key.SetValue("AppsUseLightTheme", dark ? 0 : 1, RegistryValueKind.DWord);
         key.SetValue("SystemUsesLightTheme", dark ? 0 : 1, RegistryValueKind.DWord);
         Native.BroadcastThemeChange();
+        ThemeManager.Refresh();
+        return WallpaperEngine.SwitchAsync(App.Settings.Wallpaper, dark);
     }
 
     public static void OpenSettings(string page)

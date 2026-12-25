@@ -92,7 +92,7 @@ public sealed class DarkModeTile : ToggleTile
 
     protected override void OnToggled(bool on)
     {
-        SystemToggles.SetDarkMode(on);
+        _ = SystemToggles.SetDarkModeAsync(on);
         OnOpened();
     }
 }

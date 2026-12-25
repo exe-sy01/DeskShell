@@ -605,7 +605,8 @@ public partial class IslandWindow : Window
     {
         var now = await _media.GetAsync();
         _musicTitle.Text = now?.Title ?? "Nothing playing";
-        _musicArtist.Text = now?.Artist ?? "";
+        _musicArtist.Text = now?.Byline ?? "";
+        _musicArtist.ToolTip = now?.Spotify != null ? now.Byline : null;
         _musicArtist.Visibility = _style.MusicArtist && _musicArtist.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         _playGlyph.Text = now?.IsPlaying == true ? "" : "";
         if (now?.Art != null)

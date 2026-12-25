@@ -304,6 +304,7 @@ public sealed partial class NotchWindow : Window
     /// <summary>Grows the notch wide to show a notification for a few seconds. Resting the mouse on it keeps it; clicking opens it.</summary>
     void ShowPop(ImageSource? icon, bool round, string title, string body, Action click, double? seconds = null, bool song = false)
     {
+        if (App.Private) return;
         // Not over a game or with Do Not Disturb on, and not while Home is open.
         if (!_style.Popups || !IsVisible || _expanded || GameMode.Active || DoNotDisturb.IsOn) return;
         // With a notch on every screen, only the one where you are pops up.
@@ -373,6 +374,7 @@ public sealed partial class NotchWindow : Window
     readonly TextBlock _headGlyph = UI.Glyph("", 13, UI.Background);
     readonly TextBlock _headTitle = UI.Label("", 15, bold: true);
     readonly TextBlock _headDate = UI.Label("", 13, brush: UI.Dim);
+    string? _modeWarning;
     readonly Popup _colours = new() { StaysOpen = false, AllowsTransparency = true, Placement = PlacementMode.Bottom };
     readonly DispatcherTimer _hoverTimer, _leaveTimer, _tickTimer, _clockTimer;
     readonly Dictionary<string, NotchPage> _pages = new();
@@ -462,7 +464,8 @@ public sealed partial class NotchWindow : Window
         {
             if (e.Key == Key.Escape && _expanded)
             {
-                if (_tabDraft != null) EndTabEdit(); else Collapse();
+                if (_tabDraft != null) EndTabEdit();
+                else if (_page is not MediaPage music || !music.CloseSearch()) Collapse();
                 e.Handled = true;
             }
         };
@@ -470,13 +473,14 @@ public sealed partial class NotchWindow : Window
 
         _media.Changed += OnMediaChanged;
         FocusTimer.Changed += UpdateSide;
+        App.ProgressChanged += UpdateSide;
         DiscordLink.CallChanged += OnCallChanged;
         if (App.Fullscreen != null) App.Fullscreen.Changed += UpdateVisibility;
 
         SourceInitialized += (_, _) => Native.MakeNonActivating(new WindowInteropHelper(this).Handle);
         Loaded += (_, _) =>
         {
-            SetSize(false);
+            SetSize(_expanded);
             UpdateClock();
             UpdateSide();
             OnMediaChanged();
@@ -487,6 +491,7 @@ public sealed partial class NotchWindow : Window
         {
             _media.Changed -= OnMediaChanged;
             FocusTimer.Changed -= UpdateSide;
+            App.ProgressChanged -= UpdateSide;
             DiscordLink.CallChanged -= OnCallChanged;
             _expanded = false;
             _speakerHold?.Stop();
@@ -583,7 +588,7 @@ public sealed partial class NotchWindow : Window
     {
         var now = DateTime.Now;
         _small.UpdateTime(now);
-        _headDate.Text = now.ToString("dddd, d MMM");
+        _headDate.Text = _modeWarning ?? now.ToString("dddd, d MMM");
         // Wake again exactly when the shown time changes.
         _clockTimer.Interval = _style.Seconds ? TimeSpan.FromMilliseconds(1000 - now.Millisecond + 5)
             : TimeSpan.FromMilliseconds((60 - now.Second) * 1000 - now.Millisecond + 20);
@@ -649,6 +654,13 @@ public sealed partial class NotchWindow : Window
             _side.FontSize = 12.5;
             _side.Text = FocusTimer.Text;
             _side.Foreground = FocusTimer.Running ? _accent : UI.Dim;
+        }
+        else if (App.ProgressItems.FirstOrDefault() is { } task)
+        {
+            _side.FontFamily = UI.Font;
+            _side.FontSize = 12;
+            _side.Text = task.Caption;
+            _side.Foreground = _accent;
         }
         else if (_musicPlaying)
         {
@@ -717,7 +729,9 @@ public sealed partial class NotchWindow : Window
         _headGlyph.Foreground = ThemeManager.Brushes.OnAccent;
         _headTitle.Margin = new Thickness(11, 0, 0, 0);
         var divider = new Border { Width = 1, Height = 18, Background = UI.Faint, Margin = new Thickness(16, 0, 16, 0) };
-        var left = new StackPanel { Orientation = Orientation.Horizontal, Children = { badge, _headTitle, divider, _headDate } };
+        var left = new DockPanel { Children = { badge, _headTitle, divider, _headDate } };
+        var mode = HeaderButton("", "Light and dark mode", SwitchMode);
+        ModeButton.Attach(mode, (TextBlock)((Border)mode.Content).Child);
         var colours = HeaderButton("", "Colours", () => _colours.IsOpen = !_colours.IsOpen);
         _colours.PlacementTarget = colours;
         _colours.Child = BuildColourPicker();
@@ -726,6 +740,8 @@ public sealed partial class NotchWindow : Window
             Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
             Children =
             {
+                mode,
+                HeaderButton("\uE9D9", "Control centre", () => { Collapse(); App.Instance.OpenCentre(); }),
                 HeaderButton("\uE70F", "Edit bar", BeginTabEdit),
                 colours,
                 HeaderButton("", "Windows Settings", () => { Collapse(); ToolsMenu.WindowsSettings(); }),
@@ -737,6 +753,10 @@ public sealed partial class NotchWindow : Window
         _editActions.Children.Add(UI.Pill("Done", SaveTabEdit, primary: true));
         foreach (Button action in _editActions.Children) action.Focusable = true;
         var header = new Grid { Margin = new Thickness(20, 14, 16, 0), Children = { left, right, _editActions } };
+        header.ColumnDefinitions.Add(new ColumnDefinition());
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(right, 1);
+        Grid.SetColumn(_editActions, 1);
         _headerActions = right;
         _panel.Children.Add(header);
 
@@ -989,7 +1009,24 @@ public sealed partial class NotchWindow : Window
         else TakeFocus();
     }
 
-    void Expand()
+    async void SwitchMode()
+    {
+        var tab = _page?.Id ?? "home";
+        var change = ModeButton.ToggleAsync();
+        // A matching palette rebuilds the notch synchronously. Keep this panel on its tab.
+        var current = App.Instance.NotchOn(Screen) ?? this;
+        if (current != this) current.Expand(tab);
+        var warning = await change;
+        if (warning == null || !current._expanded) return;
+        current._modeWarning = warning;
+        current._headDate.Text = warning;
+        await Task.Delay(4000);
+        if (current._modeWarning != warning) return;
+        current._modeWarning = null;
+        current._headDate.Text = DateTime.Now.ToString("dddd, d MMM");
+    }
+
+    void Expand(string? restoreTab = null)
     {
         if (_expanded || !IsVisible) return;
         _expanded = true;
@@ -1004,9 +1041,9 @@ public sealed partial class NotchWindow : Window
         HideGlow();
         SetSize(true);
         _panel.Visibility = Visibility.Visible;
-        ShowTab(_page?.Id ?? "home");
+        ShowTab(restoreTab ?? _page?.Id ?? "home");
         _tickTimer.Start();
-        AnimateTo(ProgressProperty, 1, 200);
+        AnimateTo(ProgressProperty, 1, restoreTab == null ? 200 : 0);
     }
 
     void AnimateTo(DependencyProperty property, double target, int milliseconds, Action? finished = null)

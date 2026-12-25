@@ -66,7 +66,11 @@ public static class IconLoader
                 if (key != null)
                 {
                     callbacks = Pending.Remove(key, out var list) ? list : new();
-                    if (image != null) ByKey[key] = image;
+                    if (image != null)
+                    {
+                        if (ByKey.Count >= 512) ByKey.Clear();
+                        ByKey[key] = image;
+                    }
                 }
                 else callbacks = new() { loaded };
             }
@@ -98,7 +102,11 @@ public static class IconLoader
         lock (Gate) ByIndex.TryGetValue(info.iIcon, out image);
         if (image != null) return image;
         image = LoadIcon(name, attributes, flags & ShellNative.SHGFI_USEFILEATTRIBUTES);
-        if (image != null) lock (Gate) ByIndex[info.iIcon] = image;
+        if (image != null) lock (Gate)
+        {
+            if (ByIndex.Count >= 512) ByIndex.Clear();
+            ByIndex[info.iIcon] = image;
+        }
         return image;
     }
 

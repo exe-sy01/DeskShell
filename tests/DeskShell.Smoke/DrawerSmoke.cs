@@ -135,6 +135,20 @@ internal static class DrawerSmoke
             }
             Hover();
             require(WmNative.GetForegroundWindow() == ownerHandle, "Hover keeps the previous app active");
+            var edit = Descendants<Button>(notch).Single(b => AutomationProperties.GetName(b) == "Edit bar");
+            var actions = (StackPanel)edit.Parent;
+            var mode = (Button)actions.Children[actions.Children.IndexOf(edit) - 1];
+            var glyph = (TextBlock)((Border)mode.Content).Child;
+            require(mode.IsVisible && mode.ActualWidth >= 30 &&
+                mode.TranslatePoint(new Point(mode.ActualWidth, 0), actions).X <= edit.TranslatePoint(new Point(), actions).X,
+                "The mode button is visible immediately left of Edit bar");
+            ModeButton.Refresh(true);
+            require(glyph.Text == "\uE706" && AutomationProperties.GetName(mode) == "Switch to light mode",
+                "Dark mode offers a labelled sun in the shell");
+            ModeButton.Refresh(false);
+            require(glyph.Text == "\uE708" && AutomationProperties.GetName(mode) == "Switch to dark mode",
+                "Light mode offers a labelled moon in the shell");
+            ModeButton.Refresh();
             tab.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             Pump(75);
             var box = Descendants<TextBox>(notch).Single(t => AutomationProperties.GetName(t) == "Search apps");

@@ -199,7 +199,8 @@ public sealed class MediaTile : TileBase
             return;
         }
         _title.Text = now.Title;
-        _artist.Text = now.Artist;
+        _artist.Text = now.Byline;
+        _artist.ToolTip = now.Spotify != null ? now.Byline : null;
         _play.Text = now.IsPlaying ? "" : "";
         _art.Child = now.Art == null ? Icon("", 18) : null;
         if (now.Art != null) _art.Background = new ImageBrush(now.Art) { Stretch = Stretch.UniformToFill };

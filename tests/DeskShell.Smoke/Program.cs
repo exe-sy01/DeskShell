@@ -15,6 +15,51 @@ internal static class Program
     [STAThread]
     static void Main(string[] args)
     {
+        if (args is ["--centre"])
+        {
+            StartSmokeApp();
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+            ThemeManager.Refresh();
+            CentreSmoke.Run(Require);
+            return;
+        }
+        if (args is ["--spotify-live-search", var query])
+        {
+            // Explicit diagnostic while DeskShell is stopped. Metadata only, never edit the queue.
+            using var link = new SpotifyLink();
+            Require(link.Start() != 0, "Started the Spotify listener");
+            Require(SpinWait.SpinUntil(() => link.Current?.Track.ControlId != null, 40000), "Spotify paired");
+            var songs = link.SearchAsync(link.Current!.Track, query, CancellationToken.None).GetAwaiter().GetResult();
+            Require(songs is { Length: > 0 }, "Spotify returned tracks");
+            Console.WriteLine($"{songs!.Length} results, {songs.Count(s => s.Artist.Length > 0)} with artist, {songs.Count(s => s.Album.Length > 0)} with album");
+            return;
+        }
+        if (args is ["--spotify"])
+        {
+            StartSmokeApp();
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+            ThemeManager.Refresh();
+            SpicetifySetupSmoke.Run(Require);
+            SpotifySmoke.Run(Require);
+            return;
+        }
+        if (args is ["--index-idle"])
+        {
+            SearchMemorySmoke.CheckIdle(Require);
+            return;
+        }
+        if (args is ["--index-memory"])
+        {
+            SearchMemorySmoke.Measure(Require);
+            return;
+        }
+        if (args is ["--wallpapers"])
+        {
+            StartSmokeApp();
+            ThemeManager.Refresh();
+            WallpaperSmoke.InstalledLibrary(Require);
+            return;
+        }
         if (args is ["--glow"])
         {
             StartSmokeApp();
@@ -57,6 +102,7 @@ internal static class Program
         VerifyUpdates().GetAwaiter().GetResult();
         VerifyMonitorRules();
         VerifyExplorerRecoverySignal();
+        SearchMemorySmoke.CheckMerges(Require);
         VerifySettingsUi();
     }
 
@@ -153,6 +199,7 @@ internal static class Program
         Require(Find<TextBlock>("PreviewTitle").Text == "Porcelain" && ThemeManager.Current == savedPalette, "Theme preview remains local until Save");
 
         LayoutSmoke.Run(window, Require);
+        WallpaperSmoke.Run(window, Require);
         Find<RadioButton>("BarsNav").IsChecked = true;
         var notch = Find<BarOrderEditor>("NotchOrder");
         var items = (ListBox)notch.FindName("OrderList");

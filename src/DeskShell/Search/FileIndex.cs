@@ -31,6 +31,12 @@ public static class FileIndex
     /// <summary>Raised (on a background thread) when entries were added, removed or renamed, or a drive finished building.</summary>
     public static event Action? Changed;
 
+    internal static bool NeedsBuild() => Ntfs.FixedNtfsDrives().Any(letter =>
+    {
+        var file = new FileInfo(Path.Combine(Folder, $"{letter}.idx"));
+        return !file.Exists || file.Length < 40 || file.LastWriteTimeUtc < DateTime.UtcNow.AddDays(-1);
+    });
+
     public static void Start()
     {
         lock (Gate)
@@ -50,17 +56,23 @@ public static class FileIndex
     }
 
     /// <summary>Stops and saves (or, with <paramref name="delete"/>, throws the index away: indexing switched off).</summary>
-    public static void Stop(bool delete = false)
+    public static void Stop(bool delete = false, bool idle = false)
     {
         List<DriveWorker> drives;
         lock (Gate)
         {
-            if (!Running) return;
+            // Disabling search must still remove the saved snapshots while the index is asleep.
+            if (!Running && !delete) return;
             Running = false;
             drives = Drives.ToList();
             Drives.Clear();
-            foreach (var drive in drives) drive.Delete = delete;
+            foreach (var drive in drives)
+            {
+                drive.Delete = delete;
+                drive.Parking = idle;
+            }
             _stop?.Cancel();
+            _stop = null;
         }
         foreach (var drive in drives) drive.Join();
         if (delete)
@@ -125,6 +137,7 @@ public static class FileIndex
         List<DriveWorker> drives;
         lock (Gate) drives = Drives.ToList();
         if (drives.Count == 0) return Running ? "No NTFS drives to index" : "File indexing is off (DeskShell settings)";
+        if (drives.Any(d => d.Loading && !d.Building)) return "Loading saved file index…";
         var building = drives.Where(d => d.Building).ToList();
         var total = drives.Sum(d => d.Building ? d.BuildCount : (long)(d.Index?.Count ?? 0));
         if (building.Count > 0)
@@ -137,7 +150,7 @@ public static class FileIndex
     {
         get
         {
-            lock (Gate) return Drives.Any(d => d.Building);
+            lock (Gate) return Drives.Any(d => d.Loading || d.Building);
         }
     }
 
@@ -155,8 +168,9 @@ public static class FileIndex
         public char Letter { get; } = letter;
         /// <summary>The searchable index (null until there is one; replaced when a rebuild finishes).</summary>
         public volatile VolumeIndex? Index;
+        public volatile bool Loading = true;
         public volatile bool Building;
-        public volatile bool Delete;
+        public volatile bool Delete, Parking;
         public int BuildCount;
         Thread? _thread;
         string SnapshotPath => Path.Combine(Folder, $"{Letter}.idx");
@@ -187,21 +201,24 @@ public static class FileIndex
             }
             finally
             {
-                if (!Delete) SaveIfDirty(force: false);
+                // Avoid rewriting hundreds of MB after every short search. Journaled drives
+                // can replay recent changes from their last checkpoint on the next open.
+                if (!Delete) SaveIfDirty(force: false, parking: Parking);
                 Index = null;
             }
         }
 
-        void Work()
+        // The follow loop can live for days. Keep the initial snapshot out of its stack frame
+        // so a rebuild can release the old arrays immediately.
+        Ntfs.Journal? LoadOrBuild(uint serial)
         {
-            var serial = Ntfs.VolumeSerial(Letter);
             Ntfs.Journal? journal;
             using (var root = Ntfs.OpenRoot(Letter))
             {
                 if (root.IsInvalid)
                 {
                     Log.Error($"File index for {Letter}: can't open the drive ({Marshal.GetLastWin32Error()})");
-                    return;
+                    return null;
                 }
                 journal = Ntfs.QueryJournal(root);
 
@@ -223,6 +240,15 @@ public static class FileIndex
                 }
             }
 
+            return journal;
+        }
+
+        void Work()
+        {
+            var serial = Ntfs.VolumeSerial(Letter);
+            Ntfs.Journal? journal;
+            try { journal = LoadOrBuild(serial); }
+            finally { Loading = false; RaiseChanged(); }
             if (Index == null) return;
             if (journal == null)
             {
@@ -523,12 +549,14 @@ public static class FileIndex
             RaiseChanged();
         }
 
-        void SaveIfDirty(bool force)
+        void SaveIfDirty(bool force, bool parking = false)
         {
             var index = Index;
             if (index == null || !index.Complete || Building || !index.Dirty && !force) return;
             try
             {
+                if (parking && index.JournalId != 0 &&
+                    File.GetLastWriteTimeUtc(SnapshotPath) > DateTime.UtcNow.AddHours(-2)) return;
                 index.Lock.EnterReadLock();
                 try { index.Save(SnapshotPath); }
                 finally { index.Lock.ExitReadLock(); }

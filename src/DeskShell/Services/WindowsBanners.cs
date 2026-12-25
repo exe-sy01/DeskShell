@@ -23,11 +23,14 @@ public static class WindowsBanners
     /// <summary>App id → how it was before DeskShell changed it.</summary>
     static Dictionary<string, Before> _saved = new();
     static bool _active;
+    static int _generation;
 
     /// <summary>Banners off for every app Windows knows has notified. Call again when new apps turn up.</summary>
     public static async Task HideAsync()
     {
+        int generation = _generation;
         var known = await NotificationReader.ReadAppIdsAsync();
+        if (_generation != generation) return;
         try
         {
             LoadBackup();
@@ -59,6 +62,7 @@ public static class WindowsBanners
     /// <summary>Puts every app's banner setting back as it was.</summary>
     public static void Restore()
     {
+        _generation++;
         try
         {
             LoadBackup();

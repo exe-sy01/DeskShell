@@ -93,12 +93,12 @@ internal sealed class EmbeddedWindow(string directory, Guid id)
         catch { Release(); throw; }
     }
 
-    internal void Fit(int width, int height)
+    internal void Fit(int width, int height, int header = 29, int footer = 16)
     {
         if (_original == null || !Owns(_original) || !IsWindow(_host)) return;
         var scale = GetDpiForWindow(_host) / 96d;
-        var top = (int)Math.Round(29 * scale);
-        var bottom = (int)Math.Round(16 * scale);
+        var top = (int)Math.Round(header * scale);
+        var bottom = (int)Math.Round(footer * scale);
         var origin = new POINT { X = 1, Y = top };
         if (!ClientToScreen(_host, ref origin)) return;
         int w = Math.Max(1, width - 2), h = Math.Max(1, height - top - bottom);

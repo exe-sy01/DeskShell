@@ -223,6 +223,7 @@ public sealed class FilesApp : Application
         ShellNative.ApplyMenuTheme();
         ThemeManager.Changed += ShellNative.ApplyMenuTheme;
         FileView.Load();
+        _indexIdle.Tick += (_, _) => ReleaseIdleIndex();
         ApplyIndexSetting();
         Handle(first);
         new Thread(() => Listen(pipeName)) { IsBackground = true, Name = "DeskShell files requests" }.Start();
@@ -312,12 +313,25 @@ public sealed class FilesApp : Application
     // ---------- Search files and its index ----------
 
     Search.SearchWindow? _search;
+    readonly DispatcherTimer _indexIdle = new(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(90) };
+    bool? _indexEnabled;
+    internal bool IndexStarting => _indexEnabled == true && !_indexWork.IsCompleted;
+    Task _indexWork = Task.CompletedTask;
 
     /// <summary>Search files: <paramref name="text"/> typed in, or (null) the last search, or closed if it's already in front.</summary>
     public void OpenSearch(string? text)
     {
-        if (!Search.FileIndex.Running && (Settings.ReadOnly()?.FileSearch ?? true)) Search.FileIndex.Start();
-        _search ??= new Search.SearchWindow();
+        if (_search == null)
+        {
+            _search = new Search.SearchWindow();
+            _search.IsVisibleChanged += (_, _) =>
+            {
+                _indexIdle.Stop();
+                if (_indexEnabled != true) return;
+                if (!_search.IsVisible) _indexIdle.Start();
+                else QueueIndexWork(Search.FileIndex.Start);
+            };
+        }
         if (text == null) _search.Toggle(null);
         else _search.ShowFor(text);
     }
@@ -325,17 +339,58 @@ public sealed class FilesApp : Application
     /// <summary>Shows a folder (with <paramref name="select"/> picked in it) in a tab of the window used last, or a new window.</summary>
     public void ShowFolder(string path, string? select) => Handle(new FilesHost.Request(path, select, false, false));
 
-    /// <summary>The index runs while the setting is on (it's on unless switched off); switching it off deletes it.</summary>
+    // Settings are also saved on unrelated changes. Only a real enable/disable
+    // transition should wake or delete a dormant search index.
     void ApplyIndexSetting()
     {
-        var on = Settings.ReadOnly()?.FileSearch ?? true;
-        if (on && !Search.FileIndex.Running) Search.FileIndex.Start();
-        else if (!on && Search.FileIndex.Running)
-            Task.Run(() =>
+        var settings = Settings.ReadOnly();
+        if (settings == null && _indexEnabled.HasValue) return;
+        var on = settings?.FileSearch ?? true;
+        if (_indexEnabled == on) return;
+        var wasEnabled = _indexEnabled == true;
+        _indexEnabled = on;
+        _indexIdle.Stop();
+        if (!on)
+        {
+            if (wasEnabled) QueueIndexWork(() => ReleaseIndex(delete: true));
+            return;
+        }
+        if (_search is { IsVisible: true }) QueueIndexWork(Search.FileIndex.Start);
+        else
+        {
+            // Prepare missing snapshots in the background. Existing ones can stay
+            // on disk until the search window is opened.
+            QueueIndexWork(() =>
             {
-                Search.FileIndex.Stop(delete: true);
-                Dispatcher.BeginInvoke(TrimSoon);
+                if (Search.FileIndex.NeedsBuild()) Search.FileIndex.Start();
             });
+            _indexIdle.Start();
+        }
+    }
+
+    // Serialize save, reload and deletion without blocking Explorer or racing a quick reopen.
+    void QueueIndexWork(Action work)
+    {
+        _indexWork = _indexWork.ContinueWith(_ =>
+        {
+            try { work(); }
+            catch (Exception ex) { Log.Error("Updating the file index", ex); }
+        }, TaskScheduler.Default);
+    }
+
+    void ReleaseIdleIndex()
+    {
+        if (!_indexWork.IsCompleted || Search.FileIndex.Building) return;
+        _indexIdle.Stop();
+        if (_search is not { IsVisible: true } && Search.FileIndex.Running)
+            QueueIndexWork(() => ReleaseIndex(delete: false));
+    }
+
+    static void ReleaseIndex(bool delete)
+    {
+        Search.FileIndex.Stop(delete, idle: !delete);
+        // Return the retired index arrays even when ordinary folder windows are still open.
+        GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
     }
 
     static void Bring(Window window)
@@ -366,6 +421,8 @@ public sealed class FilesApp : Application
     {
         foreach (var window in _windows.ToList()) window.Close();
         _search?.Close();
+        _indexIdle.Stop();
+        _indexWork.GetAwaiter().GetResult();
         Search.FileIndex.Stop(); // saves it, so the next start only reads what changed since
         Shutdown();
     }

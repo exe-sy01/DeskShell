@@ -19,7 +19,8 @@ public partial class App : Application
 
     public ShellManager Shell { get; private set; } = null!;
     public ZoneManager Zones { get; private set; } = null!;
-    internal OverviewWindow Overview { get; private set; } = null!;
+    OverviewWindow? _overview;
+    internal OverviewWindow Overview => _overview ??= new OverviewWindow(Shell);
 
     readonly List<DockWindow> _docks = new();
     readonly List<IslandWindow> _islands = new();
@@ -34,6 +35,7 @@ public partial class App : Application
 
     /// <summary>Now playing, shared by the island and the shell.</summary>
     public MediaService Media { get; } = new();
+    internal SpicetifyInstaller Spicetify { get; } = new();
     ShellWindow? _shellWindow;
     SettingsWindow? _settingsWindow;
     HotkeyManager? _hotkeys;
@@ -208,6 +210,7 @@ public partial class App : Application
         };
         GraphicsResetWatcher.Start();
         _ = Media.StartAsync();
+        Spicetify.Configure(Settings.AutoInstallSpicetify);
         NotificationWatcher.Start();
         DiscordLink.Start();
         _clipboard = new ClipboardHistory();
@@ -223,6 +226,7 @@ public partial class App : Application
         _border = new ActiveBorder();
         _placer = new WindowPlacer(Shell);
         _events = new WindowEvents();
+        StartCentreServices();
         _events.Foreground += hwnd =>
         {
             Fullscreen.CheckSoon();
@@ -233,17 +237,15 @@ public partial class App : Application
         _events.MoveSizeEnd += hwnd =>
         {
             Zones.OnMoveSizeEnd(hwnd);
+            TryParkAtEdge(hwnd);
             Dispatcher.BeginInvoke(() => _placer.Remember(hwnd), DispatcherPriority.Background);
         };
         _altTab = new AltTabController(Shell, mru) { CatchWinKey = Settings.WinKeyOpensDrawer, CatchTaskManagerKey = Settings.UseDeskShellTaskManager, CatchExplorerKey = Settings.UseDeskShellFiles };
         _altTab.WinKeyTapped += ToggleAppDrawer;
         _altTab.TaskManagerKey += OpenTaskManager;
         _altTab.ExplorerKey += () => OpenFolder(null);
-        _drawer = new AppDrawerWindow(apps);
-        Overview = new OverviewWindow(Shell);
-
-        // The shell panel
-        _shellWindow = new ShellWindow(Shell, apps, _clipboard, Media);
+        // Create the large shell only when opened or needed by a desktop tile.
+        // The compact notch and app drawer do not need its tile grid or window board.
         try { EnsureWidgets(); }
         catch (Exception ex) { Log.Error("Could not load desktop widgets", ex); }
 
@@ -261,7 +263,7 @@ public partial class App : Application
             if (!on) return;
             HideShell();
             _drawer?.CloseDrawer();
-            if (Overview.IsOpen) Overview.CloseOverview();
+            if (_overview?.IsOpen == true) _overview.CloseOverview();
             TrimMemorySoon(TimeSpan.FromSeconds(2));
         };
 
@@ -335,6 +337,7 @@ public partial class App : Application
         _hotkeys.Register(Settings.OverviewHotkey, () => Overview.Toggle());
         _hotkeys.Register(Settings.AppDrawerHotkey, ToggleAppDrawer);
         _hotkeys.Register(Settings.QuitHotkey, Quit);
+        RegisterCentreKeys(_hotkeys);
         if (!string.IsNullOrWhiteSpace(Settings.ActiveSearchHotkey)) _hotkeys.Register(Settings.ActiveSearchHotkey, () => OpenFileSearch());
         if (!string.IsNullOrWhiteSpace(Settings.WorkflowHotkey)) _hotkeys.Register(Settings.WorkflowHotkey, () => ShowWorkflow(WorkflowPage.Switcher));
         if (!string.IsNullOrWhiteSpace(Settings.RadialHotkey)) _hotkeys.Register(Settings.RadialHotkey, ToggleRadial);
@@ -366,6 +369,7 @@ public partial class App : Application
 
         if (!updated.ActiveWindowBorder) _border?.Reset();
         Settings = updated;
+        Spicetify.Configure(Settings.AutoInstallSpicetify);
         GameMode.ApplySettings();
         DockPins.ApplyOrder(updated.DockPins);
         _layoutChanging = dockChanged;
@@ -454,7 +458,9 @@ public partial class App : Application
         }
     }
 
-    public void ResetTiles() => _shellWindow?.ResetTiles();
+    ShellWindow EnsureShell() => _shellWindow ??= new ShellWindow(Shell, _apps!, _clipboard!, Media);
+
+    public void ResetTiles() => EnsureShell().ResetTiles();
 
     public void ShowSettings()
     {
@@ -464,6 +470,11 @@ public partial class App : Application
             return;
         }
         _settingsWindow = new SettingsWindow();
+        _settingsWindow.Closed += (_, _) =>
+        {
+            _settingsWindow = null; // release the settings tree and its wallpaper previews
+            if (!_quitting) TrimMemorySoon();
+        };
         _settingsWindow.Show();
         _settingsWindow.Activate();
     }
@@ -606,8 +617,16 @@ public partial class App : Application
     void StartWatchingSystem()
     {
         _watcher = new SystemWatcher();
-        _watcher.DisplaysChanged += () => RebuildBars("displays changed");
-        _watcher.Resumed += () => RebuildBars("woke from sleep");
+        void UpdateDisplays(string reason)
+        {
+            RebuildBars(reason);
+            if (Private) CoverDisplays();
+            LayoutParking();
+            if (_settingsWindow is { IsLoaded: true })
+                _settingsWindow.RefreshWallpaperDisplays(WallpaperDisplay.Connected());
+        }
+        _watcher.DisplaysChanged += () => UpdateDisplays("displays changed");
+        _watcher.Resumed += () => UpdateDisplays("woke from sleep");
         _watcher.ExplorerRestarted += () =>
         {
             // Explorer's new taskbar is hidden by TaskbarHider within a moment; Explorer also reset the
@@ -629,7 +648,7 @@ public partial class App : Application
     public Notch.NotchWindow? NotchOn(AppBarScreen screen) => _notches.FirstOrDefault(n => n.Screen.HMonitor == screen.HMonitor);
 
     internal Tiles.TileBase? CreateTile(string id) =>
-        _shellWindow == null ? null : Tiles.TileFactory.Create(id, _shellWindow.TileContext);
+        _apps == null ? null : Tiles.TileFactory.Create(id, EnsureShell().TileContext);
 
     DesktopWidgets EnsureWidgets() => _widgets ??= new DesktopWidgets(System.IO.Path.Combine(Settings.Folder, "widgets.json"), CreateTile);
 
@@ -692,12 +711,13 @@ public partial class App : Application
     /// <summary>Opens the shell out of <paramref name="island"/> (or plainly if null), or closes it if it's open.</summary>
     public void OpenShellFrom(IslandWindow? island)
     {
-        if (_shellWindow == null) return;
-        if (_shellWindow.IsOpen) _shellWindow.CloseShell();
+        if (_apps == null) return;
+        var shell = EnsureShell();
+        if (shell.IsOpen) shell.CloseShell();
         else
         {
-            if (Overview.IsOpen) Overview.CloseOverview();
-            _shellWindow.OpenShell(island);
+            if (_overview?.IsOpen == true) _overview.CloseOverview();
+            shell.OpenShell(island);
         }
     }
 
@@ -764,7 +784,7 @@ public partial class App : Application
     /// <summary>Windows' own notification banners are off only while the notch shows notifications instead.</summary>
     public void ApplyBanners()
     {
-        var hide = Settings.ShowIsland && Settings.UseNotch && Settings.Notch.Popups && Settings.Notch.HideWindowsBanners;
+        var hide = Private || Settings.ShowIsland && Settings.UseNotch && Settings.Notch.Popups && Settings.Notch.HideWindowsBanners;
         if (hide) _ = WindowsBanners.HideAsync();
         else WindowsBanners.Restore();
     }
@@ -781,14 +801,15 @@ public partial class App : Application
 
     public void ToggleAppDrawer()
     {
-        if (_drawer == null) return;
+        if (_apps == null) return;
+        _drawer ??= new AppDrawerWindow(_apps);
         if (_drawer.IsOpen)
         {
             _drawer.CloseDrawer();
             return;
         }
         HideShell();
-        if (Overview.IsOpen) Overview.CloseOverview();
+        if (_overview?.IsOpen == true) _overview.CloseOverview();
         _drawer.Open(WindowManagement.ZoneManager.ScreenAtCursor());
     }
 
@@ -856,6 +877,7 @@ public partial class App : Application
             if (took > 300) Log.Info($"Quitting: {name} took {took} ms");
         }
 
+        Step("control centre", StopCentreServices);
         Step("Task Manager", () => _taskManager?.Close());
         Step("desktop widgets", () => { _radial?.Dismiss(); _widgetLibrary?.Close(); _widgets?.Dispose(); });
         Step("screen time", ScreenTime.Save);
@@ -865,6 +887,8 @@ public partial class App : Application
         Step("system watcher", () => _watcher?.Dispose());
         Step("notification watcher", NotificationWatcher.Stop);
         Step("Discord link", DiscordLink.Stop);
+        Step("Spicetify setup", Spicetify.Dispose);
+        Step("Spotify link", Media.Dispose);
         Step("fullscreen watcher", () => Fullscreen?.Dispose());
         Step("updates", UpdateService.Stop);
         Step("hotkeys", () => _hotkeys?.Dispose());
@@ -882,7 +906,7 @@ public partial class App : Application
         });
         Step("zones", () => Zones?.Dispose());
         Step("clipboard", () => _clipboard?.Dispose());
-        Step("overview", () => Overview?.Close());
+        Step("overview", () => _overview?.Close());
         Step("settings window", () => _settingsWindow?.Close());
         Step("app drawer", () => _drawer?.ForceClose());
         Step("shell", () => _shellWindow?.ForceClose());

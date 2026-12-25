@@ -64,6 +64,10 @@ internal sealed class DockSystemPanel : StackPanel
                 case "notifications":
                     Add(id, "\uEA8F", "Notifications", _ => ShellHelper.ShowNotificationCenter());
                     break;
+                case "darkmode":
+                    var mode = Add(id, "", "Light and dark mode", SwitchMode);
+                    ModeButton.Attach(mode, (TextBlock)mode.Content);
+                    break;
                 case "clock":
                     _clock = Add(id, "", "Clock and calendar", ShowCalendar);
                     _clock.Content = _time;
@@ -141,6 +145,16 @@ internal sealed class DockSystemPanel : StackPanel
         var seconds = _clock != null && _style.ClockSeconds ? 1 : status ? 5 : 60;
         _timer.Interval = TimeSpan.FromMilliseconds((seconds - now.Second % seconds) * 1000 - now.Millisecond + 20);
         _timer.Start();
+    }
+
+    async void SwitchMode(Button anchor)
+    {
+        var message = await ModeButton.ToggleAsync();
+        if (message == null || !IsVisible || _popup.IsOpen) return;
+        var note = new TextBlock { Text = message };
+        Flyout(anchor, note);
+        await Task.Delay(3200);
+        if (_popup.Child is Border frame && frame.Child == note) _popup.IsOpen = false;
     }
 
     void UpdateClock(DateTime now)

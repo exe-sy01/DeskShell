@@ -88,7 +88,7 @@ public static class GameLibrary
 
     // ---------- Steam ----------
 
-    static IEnumerable<Game> Steam()
+    internal static IEnumerable<string> SteamLibraries()
     {
         var steam = (Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam", "SteamPath", null) as string)?.Replace('/', '\\');
         if (steam == null || !Directory.Exists(steam)) yield break;
@@ -98,8 +98,17 @@ public static class GameLibrary
         if (File.Exists(vdf))
             libraries.AddRange(Regex.Matches(File.ReadAllText(vdf), "\"path\"\\s+\"([^\"]+)\"").Select(m => m.Groups[1].Value.Replace(@"\\", @"\")));
 
-        var cache = Path.Combine(steam, "appcache", "librarycache");
         foreach (var library in libraries.Distinct(StringComparer.OrdinalIgnoreCase))
+            yield return library;
+    }
+
+    static IEnumerable<Game> Steam()
+    {
+        var libraries = SteamLibraries().ToArray();
+        if (libraries.Length == 0) yield break;
+        var steam = libraries[0];
+        var cache = Path.Combine(steam, "appcache", "librarycache");
+        foreach (var library in libraries)
         {
             var apps = Path.Combine(library, "steamapps");
             if (!Directory.Exists(apps)) continue;
@@ -315,6 +324,7 @@ public static class GameLibrary
         {
             Log.Error($"No picture for {game.Name}", ex);
         }
+        if (Images.Count >= 128) Images.Remove(Images.Keys.First());
         Images[game.Key] = image;
         return image;
     }

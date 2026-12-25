@@ -126,11 +126,14 @@ public sealed class IslandStyle
 /// <summary>One look for everything DeskShell draws: the notch, drawer, shell, File Explorer, Task Manager and settings.</summary>
 public sealed class ThemeSettings
 {
+    public string DockColour { get; set; } = "";
+    public string IslandColour { get; set; } = "";
     public const string DefaultPreset = "midnight";
     /// <summary>A DeskShell palette ID, or "windows" to follow Windows' light/dark mode.</summary>
     public string Preset { get; set; } = DefaultPreset;
     /// <summary>Use Windows' accent colour (otherwise the preset's or your own).</summary>
     public bool WindowsAccent { get; set; }
+    public bool MatchWindowsMode { get; set; }
     /// <summary>
     /// Your own colours over the preset, by name: background, card, raised, edge, text, textDim, accent.
     /// Each is #RRGGBB or #AARRGGBB. Anything not listed comes from the preset.
@@ -157,9 +160,41 @@ public sealed record ClockFaceStyle(int Width = 186, int Height = 34, int Radius
     }
 }
 
+public sealed record HomePosition(double X, double Y, double Width, double Height)
+{
+    internal HomePosition Bound()
+    {
+        var w = Math.Clamp(Width, .17, 1);
+        var h = Math.Clamp(Height, .23, 1);
+        return new(Math.Clamp(X, 0, 1 - w), Math.Clamp(Y, 0, 1 - h), w, h);
+    }
+}
+
 /// <summary>The notch: a small clock at the top edge that grows into the Home panel when you rest the mouse on it.</summary>
 public sealed class NotchStyle
 {
+    public bool Freeform { get; set; }
+    public Dictionary<int, HomePosition> Positions { get; set; } = new();
+    internal HomePosition Position(int slot, int width, int height) => Positions.TryGetValue(slot, out var p) && p != null
+        ? p.Bound() : new((slot % 3) / 3d, (slot / 3) / 2d, width / 3d, height / 2d);
+    internal static readonly string[] DefaultCards = ["Screen time", "System", "Weather", "Voicemeeter", "Music", "Notes"];
+    public string[] HomeCards { get; set; } = [.. DefaultCards];
+    public int[] HomeSpans { get; set; } = new int[6];
+    internal IEnumerable<(int Slot, int Width, int Height)> HomeLayout()
+    {
+        var occupied = new HashSet<int>();
+        for (var slot = 0; slot < 6; slot++)
+        {
+            if (occupied.Contains(slot)) continue;
+            int span = Math.Clamp(HomeSpans?.ElementAtOrDefault(slot) ?? 0, 0, 5);
+            int width = Math.Min(3 - slot % 3, 1 + span % 3);
+            int height = Math.Min(2 - slot / 3, 1 + span / 3);
+            var cells = from y in Enumerable.Range(0, height) from x in Enumerable.Range(0, width) select slot + y * 3 + x;
+            if (cells.Any(occupied.Contains)) width = height = 1;
+            else occupied.UnionWith(cells);
+            yield return (slot, width, height);
+        }
+    }
     public ClockFaceStyle Face { get; set => field = value.Constrain(); } = new();
     /// <summary>Colour that breathes along the notch's edges (#RRGGBB).</summary>
     public string GlowColor { get; set; } = "#E040FB";
@@ -187,6 +222,24 @@ public sealed class NotchStyle
     public DateTime NotificationsCleared { get; set; }
     public int FocusMinutes { get; set; } = 25;
     public int BreakMinutes { get; set; } = 5;
+}
+
+public sealed record WallpaperPair(string LightFile = "", string DarkFile = "");
+
+public sealed record WallpaperSync(bool Enabled = false, bool UseProfiles = false,
+    string LightFile = "", string DarkFile = "", string LightProfile = "", string DarkProfile = "")
+{
+    public Dictionary<string, WallpaperPair> Displays { get; init; } = new();
+
+    internal WallpaperSync BindLegacyPair(string firstDisplay)
+    {
+        if (Displays.Count != 0 || (LightFile == "" && DarkFile == "")) return this;
+        return this with
+        {
+            Displays = new() { [firstDisplay] = new(LightFile, DarkFile) },
+            LightFile = "", DarkFile = ""
+        };
+    }
 }
 
 public sealed record DockLayout(bool ShowSystem = true, bool SeparateSystem = true,
@@ -220,6 +273,7 @@ public sealed class Settings
     public bool OpenAllFoldersInDeskShell { get; set; }
     /// <summary>Connect to Sage (PCAssistant) when it's installed: its notch tab, voice pop-ups and approvals. Off: DeskShell ignores it.</summary>
     public bool Sage { get; set; } = true;
+    public bool AutoInstallSpicetify { get; set; } = true;
     /// <summary>Search files: an index of every file and folder name on the NTFS drives, kept current (off deletes it).</summary>
     public bool FileSearch { get; set; } = true;
     public string SearchHotkey { get; set; } = "Alt+F";
@@ -240,6 +294,11 @@ public sealed class Settings
     public string IslandLook { get; set; } = "notch";
     public NotchStyle Notch { get; set; } = new();
     public ThemeSettings Theme { get; set; } = new();
+    public Dictionary<string, AppearanceProfile> Looks { get; set; } = new();
+    public string CentreKey { get; set; } = "Ctrl+Alt+O";
+    public string PrivacyKey { get; set; } = "Ctrl+Alt+Shift+P";
+    public string TranslateKey { get; set; } = "Ctrl+Alt+T";
+    public string ParkKey { get; set; } = "Ctrl+Alt+P";
 
     [JsonIgnore] public bool UseNotch => IslandLook == "notch";
 
@@ -253,7 +312,8 @@ public sealed class Settings
     public double DockHeight { get; set; } = 64;
 
     public DockLayout DockStyle { get; set; } = new();
-    public List<string> DockControls { get; set; } = ["tray", "network", "volume", "battery", "notifications", "clock", "desktop"];
+    public List<string> DockControls { get; set; } = ["tray", "network", "volume", "battery", "notifications", "darkmode", "clock", "desktop"];
+    public WallpaperSync Wallpaper { get; set; } = new();
     public ExplorerLayout ExplorerStyle { get; set; } = new();
 
     // General
@@ -402,6 +462,17 @@ public sealed class Settings
 
     void Migrate()
     {
+        if ((Wallpaper.LightFile != "" || Wallpaper.DarkFile != "") &&
+            Services.WallpaperDisplay.Connected().FirstOrDefault() is { } first)
+            Wallpaper = Wallpaper.BindLegacyPair(first.Id);
+
+        // Add the mode switch once to stock layouts. Respect custom orders and later removals.
+        if (!Migrations.Contains("dock-darkmode"))
+        {
+            Migrations.Add("dock-darkmode");
+            if (DockControls.SequenceEqual(new[] { "tray", "network", "volume", "battery", "notifications", "clock", "desktop" }))
+                DockControls.Insert(5, "darkmode");
+        }
         // The island replaced the dock: switch the dock off once (it can be turned back on).
         if (!Migrations.Contains("island"))
         {
@@ -540,7 +611,8 @@ public sealed class Settings
             ("Home", ShellHotkey, false), ("App drawer", AppDrawerHotkey, false),
             ("Overview", OverviewHotkey, false), ("Quit", QuitHotkey, false),
             ("File search", ActiveSearchHotkey, true), ("Quick switcher", WorkflowHotkey, true),
-            ("Radial menu", RadialHotkey, true)
+            ("Radial menu", RadialHotkey, true), ("Control centre", CentreKey, true),
+            ("Privacy", PrivacyKey, true), ("Translation", TranslateKey, true), ("Parking", ParkKey, true)
         ];
         var used = new Dictionary<(uint, uint), string>();
         if (UseDeskShellFiles) used.Add((Native.MOD_WIN, 0x45), "File explorer");

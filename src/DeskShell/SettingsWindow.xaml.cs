@@ -24,14 +24,30 @@ public partial class SettingsWindow : Window
         AppearanceNav.IsChecked = true;
         DockPins.Items.CollectionChanged += DockPinsChanged;
         App.Instance.NotchTabsChanged += LiveNotchTabsChanged;
+        App.Instance.Spicetify.Changed += UpdateSpicetifyStatus;
+        AutoInstallSpicetify.Checked += (_, _) => UpdateSpicetifyStatus();
+        AutoInstallSpicetify.Unchecked += (_, _) => UpdateSpicetifyStatus();
+        UpdateSpicetifyStatus();
         Closed += (_, _) =>
         {
             DockPins.Items.CollectionChanged -= DockPinsChanged;
             App.Instance.NotchTabsChanged -= LiveNotchTabsChanged;
+            App.Instance.Spicetify.Changed -= UpdateSpicetifyStatus;
         };
     }
 
     internal void ShowDockPage() => DockNav.IsChecked = true;
+
+    void CheckSpicetify_Click(object sender, RoutedEventArgs e) => App.Instance.Spicetify.Check();
+
+    void UpdateSpicetifyStatus()
+    {
+        bool enabled = AutoInstallSpicetify.IsChecked == true;
+        CheckSpicetify.IsEnabled = enabled && App.Settings.AutoInstallSpicetify;
+        SpicetifyStatus.Text = enabled != App.Settings.AutoInstallSpicetify
+            ? "Save to change automatic setup. Existing extensions stay installed."
+            : App.Instance.Spicetify.Status;
+    }
 
     internal void ShowBars() => BarsNav.IsChecked = true;
 
@@ -60,6 +76,7 @@ public partial class SettingsWindow : Window
         OpenAllFoldersInDeskShell.IsChecked = _draft.OpenAllFoldersInDeskShell;
         FileSearch.IsChecked = _draft.FileSearch;
         SageOn.IsChecked = _draft.Sage;
+        AutoInstallSpicetify.IsChecked = _draft.AutoInstallSpicetify;
         SearchHotkey.Text = _draft.SearchHotkey;
         WorkflowHotkey.Text = _draft.WorkflowHotkey;
         RadialHotkey.Text = _draft.RadialHotkey;
@@ -83,6 +100,7 @@ public partial class SettingsWindow : Window
         if (DockRevealZone.SelectedIndex < 0) DockRevealZone.SelectedIndex = 0;
         DockTitles.IsChecked = _draft.DockStyle.WindowTitles;
         DockSystem.IsChecked = _draft.DockStyle.ShowSystem;
+        LoadWallpaperSettings();
         SeparateSystem.IsChecked = _draft.DockStyle.SeparateSystem;
         ClockDate.IsChecked = _draft.DockStyle.ShowDate;
         ClockSeconds.IsChecked = _draft.DockStyle.ClockSeconds;
@@ -113,7 +131,7 @@ public partial class SettingsWindow : Window
     [
         new("tray", "Tray apps"), new("network", "Network"), new("volume", "Volume"), new("battery", "Battery"),
         new("notifications", "Notifications"), new("clock", "Clock and calendar"), new("desktop", "Show desktop"),
-        new("bluetooth", "Bluetooth settings"), new("settings", "Dock settings")
+        new("darkmode", "Light and dark mode"), new("bluetooth", "Bluetooth settings"), new("settings", "Dock settings")
     ];
     static readonly BarOrderEditor.Item[] NotchChoices = NotchPage.All
         .Where(tab => tab.Id != "call").Select(tab => new BarOrderEditor.Item(tab.Id, tab.Title)).ToArray();
@@ -327,7 +345,7 @@ public partial class SettingsWindow : Window
     }
 
     /// <summary>A small palette under the swatch: greys and a range of hues in four shades.</summary>
-    void PickColour(Button swatch, TextBox hex)
+    internal static void PickColour(Button swatch, TextBox hex)
     {
         var grid = new UniformGrid { Columns = 10 };
         var colours = new List<Color>();
@@ -339,7 +357,7 @@ public partial class SettingsWindow : Window
         foreach (var c in colours)
         {
             var dot = new Border { Width = 19, Height = 19, CornerRadius = new CornerRadius(10), Background = new SolidColorBrush(c) };
-            var button = new Button { Style = (Style)FindResource("GhostButton"), Content = dot, Width = 27, Height = 27, ToolTip = ThemeManager.ToHex(c) };
+            var button = new Button { Style = (Style)swatch.FindResource("GhostButton"), Content = dot, Width = 27, Height = 27, ToolTip = ThemeManager.ToHex(c) };
             AutomationProperties.SetName(button, (string)button.ToolTip);
             button.Click += (_, _) =>
             {
@@ -489,6 +507,7 @@ public partial class SettingsWindow : Window
             HideWhenMaximised: DockVisibility.SelectedIndex == 1, AutoHide: DockVisibility.SelectedIndex == 2,
             RevealZone: DockRevealZone.SelectedValue as string ?? "edge");
         draft.DockControls = SaveOrder(SystemOrder, draft.DockControls, SystemChoices);
+        draft.Wallpaper = ReadWallpaperSettings();
         draft.ExplorerStyle = new ExplorerLayout(ExplorerSidebar.IsChecked == true, ExplorerCommands.IsChecked == true,
             ExplorerStatus.IsChecked == true, (int)ExplorerRowHeight.Value, (int)ExplorerTileWidth.Value);
     }
@@ -507,6 +526,7 @@ public partial class SettingsWindow : Window
         _draft.OpenAllFoldersInDeskShell = OpenAllFoldersInDeskShell.IsChecked == true;
         _draft.FileSearch = FileSearch.IsChecked == true;
         _draft.Sage = SageOn.IsChecked == true;
+        _draft.AutoInstallSpicetify = AutoInstallSpicetify.IsChecked == true;
         _draft.SearchHotkey = SearchHotkey.Text.Trim();
         _draft.WorkflowHotkey = WorkflowHotkey.Text.Trim();
         _draft.RadialHotkey = RadialHotkey.Text.Trim();
@@ -522,6 +542,13 @@ public partial class SettingsWindow : Window
         _draft.IslandReserveSpace = IslandReserveSpace.IsChecked == true;
         _draft.ShowWindowsTaskbar = ShowWindowsTaskbar.IsChecked == true;
         ReadLayouts(_draft);
+        if (_draft.Wallpaper is { Enabled: true } sync)
+        {
+            if (sync.UseProfiles && (sync.LightProfile == "" || sync.DarkProfile == ""))
+                problems.Add("enter both display profiles in Dock settings");
+            if (!sync.UseProfiles && sync.Displays.Count == 0)
+                problems.Add("choose a wallpaper for at least one display in Dock settings");
+        }
         _draft.WeatherCity = WeatherCity.Text.Trim();
         _draft.UpdateRepo = UpdateRepo.Text.Trim();
         _draft.Fahrenheit = Fahrenheit.IsChecked == true;
@@ -558,6 +585,7 @@ public partial class SettingsWindow : Window
         var runtime = live.Clone();
         var updated = _draft.Clone();
         if (!_themeEdited) updated.Theme = runtime.Theme;
+        updated.Theme.MatchWindowsMode = MatchWindowsMode.IsChecked == true;
         updated.Tiles = live.Tiles;
         updated.KnownTiles = live.KnownTiles;
         updated.PinnedApps = live.PinnedApps;

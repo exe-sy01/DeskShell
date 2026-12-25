@@ -50,7 +50,11 @@ public partial class SearchWindow : Window
         _refresh.Stop();
         FileIndex.Changed += () => Dispatcher.BeginInvoke(() =>
         {
-            if (IsVisible && !_refresh.IsEnabled) _refresh.Start();
+            if (IsVisible && !_refresh.IsEnabled)
+            {
+                _refresh.Interval = TimeSpan.FromMilliseconds(_last is not { Count: > 0 } ? 150 : 1200);
+                _refresh.Start();
+            }
         });
         _status = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) => UpdateStatus(), Dispatcher);
         _status.Stop();
@@ -89,8 +93,8 @@ public partial class SearchWindow : Window
         Show();
         WindowManagement.WmNative.Activate(new WindowInteropHelper(this).EnsureHandle());
         Activate();
-        if (query != null) SearchBox.Text = query;
-        else if (first && SearchBox.Text.Length > 0) RunSearch(refresh: false);
+        if (query != null && SearchBox.Text != query) SearchBox.Text = query;
+        else if (first && (SearchBox.Text.Length > 0 || Kind != SearchKind.All)) RunSearch(refresh: false);
         SearchBox.Focus();
         Keyboard.Focus(SearchBox);
         SearchBox.CaretIndex = SearchBox.Text.Length;
@@ -118,6 +122,7 @@ public partial class SearchWindow : Window
     {
         if (!IsVisible || _hiding) return;
         _hiding = true;
+        ++_generation; // A completed search can still have its UI callback queued.
         _cancel?.Cancel();
         _refresh.Stop();
         _status.Stop();
@@ -220,14 +225,15 @@ public partial class SearchWindow : Window
         refresh = refresh && _last != null && _last.Query.Text == result.Query.Text && _last.Query.Kind == result.Query.Kind && !_resorted;
         _resorted = false;
         // Same results as before (nothing relevant changed): leave the list alone.
-        if (refresh && _last != null && sorted == null && Same(_last, result)) return;
+        if (refresh && result.Count > 0 && _last != null && sorted == null && Same(_last, result)) return;
 
         var selected = refresh ? (List.SelectedItem as SearchRow)?.Path : null;
         var offset = refresh ? FindScroll()?.VerticalOffset : null;
         _last = result;
         _list.Replace(result, sorted, _descending, info);
         NoResults.Visibility = result.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        NoResults.Text = FileIndex.Running ? "Nothing matches that" : "File indexing is off. Turn on Search files in DeskShell's settings (General).";
+        NoResults.Text = FilesHost.App?.IndexStarting == true || FileIndex.Building ? "Loading file index…" :
+            FileIndex.Running ? "Nothing matches that" : "File indexing is off. Turn on Search files in DeskShell's settings (General).";
         CountText.Text = (result.Count == 1 ? "1 result" : $"{result.Count:N0} results") + (sortable ? "" : $"  ·  too many to sort by {_sortBy.ToLowerInvariant()}");
         if (Environment.GetEnvironmentVariable("DESKSHELL_SEARCH_TIMING") == "1") CountText.Text += $"  ·  {ms} ms";
         if (_list.Count == 0) return;
@@ -336,7 +342,7 @@ public partial class SearchWindow : Window
 
     void UpdateStatus()
     {
-        var text = FileIndex.Status();
+        var text = FilesHost.App?.IndexStarting == true ? "Loading file index…" : FileIndex.Status();
         if (StatusText.Text != text) StatusText.Text = text;
     }
 

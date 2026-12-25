@@ -99,13 +99,48 @@ sealed class HomePage(NotchContext c) : NotchPage(c)
         for (var i = 0; i < 3; i++) grid.ColumnDefinitions.Add(new ColumnDefinition());
         grid.RowDefinitions.Add(new RowDefinition());
         grid.RowDefinitions.Add(new RowDefinition());
-        Place(grid, ScreenTimeCard(), 0, 0);
-        Place(grid, SystemCard(), 0, 1);
-        Place(grid, WeatherCard(), 0, 2);
-        Place(grid, VoicemeeterCard(), 1, 0);
-        Place(grid, MusicCard(), 1, 1);
-        Place(grid, NotesCard(), 1, 2);
-        return grid;
+        var style = App.Settings.Notch;
+        var canvas = new Canvas { ClipToBounds = true };
+        foreach (var (i, width, height) in style.HomeLayout())
+        {
+            var name = App.Settings.Notch.HomeCards?.ElementAtOrDefault(i) ?? NotchStyle.DefaultCards[i];
+            int index = Array.IndexOf(ControlCentre.Titles, name);
+            UIElement card = name switch
+            {
+                "Screen time" => ScreenTimeCard(), "System" => SystemCard(), "Weather" => WeatherCard(),
+                "Voicemeeter" => VoicemeeterCard(), "Music" => MusicCard(), "Notes" => NotesCard(),
+                _ when index >= 0 => UI.CardBox("\uE9D9", name, UI.Label("Open  →", 18, bold: true),
+                    () => { Context.Collapse(); App.Instance.OpenCentre((Tool)index); }),
+                _ when Path.IsPathFullyQualified(name) => UI.CardBox("\uE8A7", "Shortcut", UI.Label(Path.GetFileNameWithoutExtension(name), 16, bold: true),
+                    () => { Context.Collapse(); ToolsMenu.Run(name); }),
+                _ => new Border()
+            };
+            if (style.Freeform)
+            {
+                if (name == "Empty") continue;
+                var pos = style.Position(i, width, height);
+                var frame = new Viewbox { Child = card, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly };
+                canvas.Children.Add(frame);
+                canvas.SizeChanged += (_, _) =>
+                {
+                    Canvas.SetLeft(frame, pos.X * canvas.ActualWidth + 3);
+                    Canvas.SetTop(frame, pos.Y * canvas.ActualHeight + 3);
+                    frame.Width = Math.Max(1, pos.Width * canvas.ActualWidth - 6);
+                    frame.Height = Math.Max(1, pos.Height * canvas.ActualHeight - 6);
+                    if (card is FrameworkElement body)
+                    {
+                        double scale = Math.Max(1, Math.Max(220 / frame.Width, 108 / frame.Height));
+                        body.Width = frame.Width * scale;
+                        body.Height = frame.Height * scale;
+                    }
+                };
+                continue;
+            }
+            Place(grid, card, i / 3, i % 3);
+            Grid.SetColumnSpan(card, width);
+            Grid.SetRowSpan(card, height);
+        }
+        return style.Freeform ? canvas : grid;
     }
 
     static void Place(Grid grid, UIElement card, int row, int col)
@@ -410,7 +445,8 @@ sealed class HomePage(NotchContext c) : NotchPage(c)
         {
             var now = await Context.Media.GetAsync();
             title.Text = now?.Title ?? "Nothing playing";
-            artist.Text = now == null ? "Play something in any app" : now.Artist;
+            artist.Text = now?.Byline ?? "Play something in any app";
+            artist.ToolTip = now?.Spotify != null ? now.Byline : null;
             art.Child = now?.Art != null
                 ? new Image { Source = now.Art, Stretch = Stretch.UniformToFill, Clip = new RectangleGeometry(new Rect(0, 0, size, size), 10, 10) }
                 : UI.Glyph("", 18, UI.Faint);
@@ -1166,43 +1202,204 @@ sealed class MediaPage(NotchContext c) : NotchPage(c)
     readonly Border _art = new() { Width = 132, Height = 132, CornerRadius = new CornerRadius(18), Background = UI.Raised };
     readonly TextBlock _title = UI.Label("", 20, bold: true, font: UI.Display);
     readonly TextBlock _artist = UI.Label("", 14, brush: UI.Dim);
+    readonly TextBlock _status = UI.Label("", 12, bold: true, brush: UI.Accent);
+    readonly TextBlock _context = UI.Label("", 12, brush: UI.Dim);
+    readonly TextBlock _next = UI.Label("", 12, brush: UI.Dim);
+    readonly StackPanel _words = new() { VerticalAlignment = VerticalAlignment.Center };
+    readonly SpotifyQueuePanel _queue = new(c.Media.SpotifyLink, c.Activate);
+    public bool CloseSearch() => _queue.CloseSearch();
+    readonly TextBlock _clock = UI.Label("", 12, brush: UI.Dim);
+    readonly DockPanel _timeline = new() { Margin = new Thickness(0, 12, 0, 0) };
+    readonly Grid _seek = new() { Height = 22, Background = Brushes.Transparent };
+    readonly Border _progress = new() { Height = 4, CornerRadius = new CornerRadius(2), HorizontalAlignment = HorizontalAlignment.Left };
+    readonly Border _thumb = new() { Width = 10, Height = 10, CornerRadius = new CornerRadius(5), HorizontalAlignment = HorizontalAlignment.Left };
+    Button _heart = null!, _shuffle = null!, _repeat = null!;
+    SpotifyTrack? _drag;
+    int _preview;
+    SpotifyTrack? _track;
     Button? _play;
-    bool _listening;
+    int _revision;
 
     protected override UIElement Build()
     {
         _play = UI.Round("", 50, () => _ = Context.Media.PlayPauseAsync(), "Play or pause", light: true);
-        var controls = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 18, 0, 0) };
+        var controls = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 0) };
         var prev = UI.Round("", 40, () => _ = Context.Media.PreviousAsync(), "Previous");
         var next = UI.Round("", 40, () => _ = Context.Media.NextAsync(), "Next");
         prev.Margin = new Thickness(0, 5, 12, 0);
         next.Margin = new Thickness(12, 5, 0, 0);
+        Button Mode(string glyph, string action)
+        {
+            var button = UI.Round(glyph, 36, () =>
+            {
+                if (_track is { ControlId: not null } track) Command(track, action);
+            });
+            button.Margin = new Thickness(0, 7, 0, 7);
+            button.Visibility = Visibility.Collapsed;
+            return button;
+        }
+        _heart = Mode("\uEB51", "save");
+        _shuffle = Mode("\uE8B1", "shuffle");
+        _repeat = Mode("\uE8EE", "repeat");
+        _shuffle.Margin = new Thickness(0, 7, 14, 7);
+        _repeat.Margin = new Thickness(14, 7, 0, 7);
+        _heart.Margin = new Thickness(24, 7, 0, 7);
+        controls.Children.Add(_shuffle);
         controls.Children.Add(prev);
         controls.Children.Add(_play);
         controls.Children.Add(next);
-        var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(26, 0, 0, 0), MaxWidth = 440 };
-        words.Children.Add(_title);
-        words.Children.Add(_artist);
-        words.Children.Add(controls);
+        controls.Children.Add(_repeat);
+        controls.Children.Add(_heart);
+        _clock.Margin = new Thickness(12, 0, 0, 0);
+        _clock.MinWidth = 86;
+        DockPanel.SetDock(_clock, Dock.Right);
+        _timeline.Children.Add(_clock);
+        _seek.Children.Add(new Border { Background = UI.Raised, Height = 4, CornerRadius = new CornerRadius(2) });
+        _seek.Children.Add(_progress);
+        _seek.Children.Add(_thumb);
+        _seek.SizeChanged += (_, _) => Tick();
+        _seek.MouseLeftButtonDown += (_, e) =>
+        {
+            if (_track is not { ControlId: not null, DurationMs: > 0 } track || !_seek.CaptureMouse()) return;
+            _drag = track;
+            PreviewSeek(e.GetPosition(_seek).X);
+            e.Handled = true;
+        };
+        _seek.MouseMove += (_, e) => { if (_drag != null) PreviewSeek(e.GetPosition(_seek).X); };
+        _seek.MouseLeftButtonUp += (_, e) =>
+        {
+            if (_drag == null) return;
+            var track = _drag;
+            PreviewSeek(e.GetPosition(_seek).X);
+            _drag = null;
+            _seek.ReleaseMouseCapture();
+            Command(track, "seek", _preview);
+            e.Handled = true;
+        };
+        _seek.LostMouseCapture += (_, _) =>
+        {
+            if (_drag == null) return;
+            _drag = null;
+            Tick();
+        };
+        _timeline.Children.Add(_seek);
+        _status.Margin = new Thickness(0, 0, 0, 5);
+        _context.Margin = new Thickness(0, 3, 0, 0);
+        _next.Margin = new Thickness(0, 12, 0, 0);
+        _words.Children.Add(_status);
+        _words.Children.Add(_title);
+        _words.Children.Add(_artist);
+        _words.Children.Add(_context);
+        _words.Children.Add(_timeline);
+        _words.Children.Add(controls);
+        _words.Children.Add(_next);
         var page = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         page.Children.Add(_art);
-        page.Children.Add(words);
+        page.Children.Add(_words);
+        page.Children.Add(_queue);
+        page.Loaded += (_, _) => Context.Media.Changed += OnChanged;
+        page.Unloaded += (_, _) => Context.Media.Changed -= OnChanged;
         return page;
     }
 
+    void OnChanged() => _title.Dispatcher.BeginInvoke(() => { if (_title.IsVisible) Refresh(); });
+
+    async void Command(SpotifyTrack track, string action, int? position = null)
+    {
+        if (!await Context.Media.SpotifyLink.CommandAsync(track, action, position) && _track == track)
+        {
+            _status.Text = "Spotify  ·  Control unavailable";
+            Tick();
+        }
+    }
+
+    void PreviewSeek(double x)
+    {
+        if (_drag == null) return;
+        _preview = SeekPosition(x, _seek.ActualWidth, _drag.DurationMs);
+        DrawTime(_preview, _drag.DurationMs);
+    }
+
+    internal static int SeekPosition(double x, double width, int duration) =>
+        (int)Math.Clamp(Math.Round(x / Math.Max(1, width) * duration), 0, Math.Max(0, duration - 1));
+
     public override async void Refresh()
     {
-        if (!_listening)
-        {
-            _listening = true;
-            Context.Media.Changed += () => Application.Current.Dispatcher.BeginInvoke(Refresh);
-        }
+        var revision = ++_revision;
         var now = await Context.Media.GetAsync();
+        if (revision != _revision) return;
+        Show(now);
+    }
+
+    internal void Show(NowPlaying? now)
+    {
+        _track = now?.Spotify;
+        if (_drag != null && _track?.ControlId != _drag.ControlId) _seek.ReleaseMouseCapture();
         _title.Text = now?.Title ?? "Nothing playing";
-        _artist.Text = now?.Artist ?? "Play something in Spotify, a browser or any media app";
+        _artist.Text = now?.Byline ?? "Play something in Spotify, a browser or any media app";
+        _title.ToolTip = now?.Title;
+        _artist.ToolTip = now?.Byline;
+        _status.Foreground = _progress.Background = _thumb.Background = Context.Accent();
+        _status.Text = _track?.Status ?? "";
+        _status.Visibility = _track != null ? Visibility.Visible : Visibility.Collapsed;
+        var paired = _track?.ControlId != null;
+        _thumb.Visibility = _shuffle.Visibility = _repeat.Visibility = paired ? Visibility.Visible : Visibility.Collapsed;
+        _heart.Visibility = paired && _track!.CanSave ? Visibility.Visible : Visibility.Collapsed;
+        _seek.Cursor = paired ? Cursors.Hand : Cursors.Arrow;
+        _seek.ToolTip = paired ? "Click or drag to seek" : null;
+        if (_track is { ControlId: not null } t)
+        {
+            void Mode(Button button, bool on, string icon, string tip)
+            {
+                var symbol = (TextBlock)((Border)button.Content).Child;
+                symbol.Foreground = on ? Context.Accent() : UI.Dim;
+                symbol.Text = icon;
+                button.ToolTip = tip;
+                System.Windows.Automation.AutomationProperties.SetName(button, tip);
+            }
+            Mode(_heart, t.Saved, t.Saved ? "\uEB52" : "\uEB51", t.Saved ? "Remove from Liked Songs" : "Add to Liked Songs");
+            Mode(_shuffle, t.Shuffle, "\uE8B1", t.Shuffle ? "Turn shuffle off" : "Turn shuffle on");
+            Mode(_repeat, t.Repeat != 0, t.Repeat == 2 ? "\uE8ED" : "\uE8EE",
+                t.Repeat switch { 1 => "Repeat one", 2 => "Turn repeat off", _ => "Repeat all" });
+        }
+        _context.Text = _track?.Context is { Length: > 0 } source && source != _track.Album ? $"From  {source}" : "";
+        _context.ToolTip = _context.Text;
+        _context.Visibility = _context.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _next.Text = _track?.Next is { Length: > 0 } next ? $"Up next   {next}" : "";
+        _next.ToolTip = _next.Text;
+        var sample = Context.Media.Spotify;
+        var showQueue = paired && sample?.Track.ControlId == _track?.ControlId && sample?.Queue != null;
+        _queue.Update(showQueue ? sample : null);
+        _words.Margin = new Thickness(showQueue ? 18 : 26, 0, 0, 0);
+        _words.Width = showQueue ? 322 : 440;
+        _next.Visibility = !showQueue && _next.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        Tick();
         _art.Child = now?.Art != null ? new Image { Source = now.Art, Stretch = Stretch.UniformToFill, Clip = new RectangleGeometry(new Rect(0, 0, 132, 132), 18, 18) }
             : UI.Glyph("", 40, UI.Faint);
         if (_play != null) ((TextBlock)((Border)_play.Content).Child).Text = now?.IsPlaying == true ? "" : "";
+    }
+
+    public override void Tick()
+    {
+        var sample = Context.Media.Spotify;
+        if (sample == null || sample.Track != _track || sample.Track.DurationMs <= 0)
+        {
+            _timeline.Visibility = Visibility.Collapsed;
+            return;
+        }
+        _timeline.Visibility = Visibility.Visible;
+        DrawTime(_drag == null ? sample.Position(Environment.TickCount64) : _preview, sample.Track.DurationMs);
+    }
+
+    void DrawTime(int elapsed, int duration)
+    {
+        static string Time(int ms) => ms >= 3600000
+            ? TimeSpan.FromMilliseconds(ms).ToString(@"h\:mm\:ss")
+            : TimeSpan.FromMilliseconds(ms).ToString(@"m\:ss");
+        var width = _seek.ActualWidth;
+        _progress.Width = width * elapsed / duration;
+        _thumb.Margin = new Thickness(Math.Clamp(_progress.Width - 5, 0, Math.Max(0, width - 10)), 0, 0, 0);
+        _clock.Text = $"{Time(elapsed)} / {Time(duration)}";
     }
 }
 

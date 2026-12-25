@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Windows.Media;
@@ -38,7 +37,6 @@ public sealed record DiscordMessage(string Id, string ChannelId, string? GuildId
 public static class DiscordLink
 {
     public const int Port = 47390;
-    const string WebSocketGuid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
     static readonly string[] AllowedOrigins = ["https://discord.com", "https://canary.discord.com", "https://ptb.discord.com"];
 
     static TcpListener? _listener;
@@ -128,7 +126,7 @@ public static class DiscordLink
             try
             {
                 var stream = client.GetStream();
-                var origin = await HandshakeAsync(stream, stop);
+                var origin = await LocalWebSocket.HandshakeAsync(stream, AllowedOrigins, stop);
                 if (origin == null) return;
                 lock (_clients) _clientProcesses[id] = ClientProcess(origin);
                 _inUse = true;
@@ -154,39 +152,6 @@ public static class DiscordLink
                 Publish();
             }
         }
-    }
-
-    /// <summary>The WebSocket opening handshake (RFC 6455), refusing anything that isn't Discord.</summary>
-    static async Task<string?> HandshakeAsync(NetworkStream stream, CancellationToken stop)
-    {
-        var buffer = new byte[8192];
-        var length = 0;
-        while (true)
-        {
-            if (length == buffer.Length) return null;
-            var read = await stream.ReadAsync(buffer.AsMemory(length), stop);
-            if (read == 0) return null;
-            length += read;
-            if (Encoding.ASCII.GetString(buffer, 0, length).Contains("\r\n\r\n")) break;
-        }
-        var lines = Encoding.ASCII.GetString(buffer, 0, length).Split("\r\n");
-        string? Header(string name) => lines.Skip(1)
-            .Select(l => l.Split(':', 2))
-            .Where(p => p.Length == 2 && p[0].Trim().Equals(name, StringComparison.OrdinalIgnoreCase))
-            .Select(p => p[1].Trim())
-            .FirstOrDefault();
-
-        var origin = Header("Origin");
-        var key = Header("Sec-WebSocket-Key");
-        if (key == null || origin == null || !AllowedOrigins.Contains(origin, StringComparer.OrdinalIgnoreCase))
-        {
-            await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n"), stop);
-            return null;
-        }
-        var accept = Convert.ToBase64String(SHA1.HashData(Encoding.ASCII.GetBytes(key + WebSocketGuid)));
-        await stream.WriteAsync(Encoding.ASCII.GetBytes(
-            $"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"), stop);
-        return origin;
     }
 
     /// <summary>Reads WebSocket frames, answering pings and calling <paramref name="onText"/> for each text message.</summary>
@@ -400,7 +365,7 @@ public static class DiscordLink
         return null;
     }
 
-    /// <summary>A Discord profile picture, downloaded once and kept for the session.</summary>
+    /// <summary>A Discord profile picture, cached for recently seen people.</summary>
     public static ImageSource? Avatar(string? url)
     {
         if (url == null) return null;
@@ -413,6 +378,7 @@ public static class DiscordLink
             image.DecodePixelWidth = 64;
             image.CacheOption = BitmapCacheOption.OnLoad;
             image.EndInit();
+            if (AvatarCache.Count >= 256) AvatarCache.Remove(AvatarCache.Keys.First());
             AvatarCache[url] = image;
             return image;
         }

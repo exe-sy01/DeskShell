@@ -135,7 +135,7 @@ public static class ThemeManager
         {
             Log.Error("Can't follow Windows' theme and accent colour", ex);
         }
-        Apply(Resolve(Source()));
+        Refresh(true);
     }
 
     /// <summary>Every DeskShell window registers its resources here so it gets the theme.</summary>
@@ -172,10 +172,17 @@ public static class ThemeManager
     }
 
     /// <summary>Applies the saved theme again (after Save in settings, or Windows' colours changing).</summary>
-    public static void Refresh()
+    static string _dock = "", _island = "";
+    public static void Refresh() => Refresh(false);
+    internal static void Refresh(bool force)
     {
-        var palette = Resolve(Source());
-        if (_applied && palette == Current) return;
+        // Windows mode may change even when a fixed DeskShell palette stays the same.
+        ModeButton.Refresh();
+        var theme = Source();
+        var palette = DisplayPalette(theme);
+        if (!force && _applied && palette == Current && _dock == theme.DockColour && _island == theme.IslandColour) return;
+        _dock = theme.DockColour;
+        _island = theme.IslandColour;
         Apply(palette);
         Changed?.Invoke();
     }
@@ -203,6 +210,17 @@ public static class ThemeManager
         if (UsesWindowsAccent(theme))
             p = p with { Accent = WindowsAccent(p.IsLight) ?? p.Accent };
         return p;
+    }
+
+    // Keep Appearance editing the original palette, even when showing its opposite.
+    internal static ThemePalette DisplayPalette(ThemeSettings theme, bool? dark = null)
+    {
+        var palette = Resolve(theme);
+        if (!theme.MatchWindowsMode) return palette;
+        var useDark = dark ?? Services.SystemToggles.IsDarkMode();
+        if (palette.IsLight != useDark) return palette;
+        var other = Preset(useDark ? "black" : "light");
+        return UsesWindowsAccent(theme) ? other with { Accent = WindowsAccent(other.IsLight) ?? other.Accent } : other;
     }
 
     public static bool TryParse(string? hex, out Color color)
@@ -261,7 +279,7 @@ public static class ThemeManager
         Set("StrongEdgeBrush", p.TextDim with { A = 0x8C });
         Set("TextBrush", p.Text);
         Set("TextDimBrush", p.TextDim);
-        Set("DockBrush", p.Background with { A = 0xEB });
+        Set("DockBrush", TryParse(_dock, out var dock) ? dock : p.Background with { A = 0xEB });
         Set("DimBrush", Hex(0x4D000000));
         Set("ZoneBrush", p.Background with { A = 0x40 });
         Set("ZoneActiveBrush", p.Accent with { A = 0x55 });
@@ -271,7 +289,7 @@ public static class ThemeManager
         Set("FlashBrush", Hex(0x66F7A325));
         Set("DangerBrush", p.IsLight ? Hex(0xFFC42B1C) : Hex(0xFFFF948B));
         Set("OnDangerBrush", p.IsLight ? Colors.White : Colors.Black);
-        Set("IslandBrush", p.Background);
+        Set("IslandBrush", TryParse(_island, out var island) ? island : p.Background);
         Set("IslandEdgeBrush", p.Edge);
         Set("RaisedBrush", p.Raised);
         Set("RaisedHoverBrush", p.RaisedHover);
