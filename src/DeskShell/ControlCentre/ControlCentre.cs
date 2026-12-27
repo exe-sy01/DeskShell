@@ -195,9 +195,10 @@ public partial class App
     internal static ProgressItem[] ProgressItems = [];
     internal static event Action? ProgressChanged;
     readonly DispatcherTimer _toolsTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    internal readonly TabGroups TabGroups = new(System.IO.Path.Combine(DeskShell.Settings.Folder, "TabFrames"));
     void StartCentreServices()
     {
-        TabFrame.Recover();
+        TabGroups.Start();
         _toolsTimer.Tick += (_, _) =>
         {
             RefreshParking();
@@ -216,11 +217,12 @@ public partial class App
 
     void StopCentreServices()
     {
+        TabGroups.Stop();
         _toolsTimer.Stop();
         _centre?.Close();
         if (Private) TogglePrivacy();
         RestoreParked();
-        foreach (var frame in Windows.OfType<TabFrame>().ToArray()) frame.Close();
+        foreach (var frame in Windows.OfType<TabFrame>().ToArray()) frame.CloseForRestart();
     }
 }
 

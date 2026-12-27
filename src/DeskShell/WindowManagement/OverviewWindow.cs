@@ -14,6 +14,8 @@ internal sealed class OverviewWindow : ThumbnailWindow
     readonly Canvas _canvas = new();
     readonly TextBlock _hint;
     int _selected;
+    readonly Grid _classic;
+    WorkspaceBoard? _board;
 
     public bool IsOpen { get; private set; }
 
@@ -29,11 +31,12 @@ internal sealed class OverviewWindow : ThumbnailWindow
             VerticalAlignment = VerticalAlignment.Bottom,
             Margin = new Thickness(0, 0, 0, 24)
         };
-        var root = new Grid();
+        var root = _classic = new Grid();
         root.Children.Add(_canvas);
         root.Children.Add(_hint);
         Content = root;
         KeyDown += OnKeyDown;
+        Closed += (_, _) => _board?.Dispose();
         Deactivated += (_, _) => CloseOverview();
         MouseLeftButtonUp += (_, e) =>
         {
@@ -53,11 +56,18 @@ internal sealed class OverviewWindow : ThumbnailWindow
 
     public void OpenOverview()
     {
-        if (IsOpen) return;
+        if (IsOpen || App.SensitiveHidden || Services.GameMode.Active) return;
         App.Instance.HideShell();
         IsOpen = true;
+        Title = "DeskShell overview";
         PlaceOn(ZoneManager.ScreenAtCursor().Bounds);
-        Rebuild();
+        if (App.Settings.UseShellBar && App.Settings.ShowIsland)
+        {
+            Services.DesktopSwitcher.Read();
+            if (Services.DesktopSwitcher.Ids.Length > 0)
+                Content = _board = new WorkspaceBoard(Hwnd, this, CloseOverview);
+        }
+        if (_board == null) Rebuild();
         Activate();
         Focus();
     }
@@ -66,6 +76,9 @@ internal sealed class OverviewWindow : ThumbnailWindow
     {
         if (!IsOpen) return;
         IsOpen = false;
+        _board?.Dispose();
+        _board = null;
+        Content = _classic;
         ClearCards();
         _canvas.Children.Clear();
         Hide();
@@ -140,11 +153,12 @@ internal sealed class OverviewWindow : ThumbnailWindow
         Dispatcher.InvokeAsync(async () =>
         {
             await Task.Delay(350);
-            if (IsOpen) Rebuild();
+            if (IsOpen && _board == null) Rebuild();
         });
 
     void OnKeyDown(object sender, KeyEventArgs e)
     {
+        if (_board != null) { _board.HandleKey(e); return; }
         if (Cards.Count == 0)
         {
             if (e.Key == Key.Escape) CloseOverview();

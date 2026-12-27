@@ -33,7 +33,7 @@
                         <Border x:Name="Bg" CornerRadius="12" Background="Transparent" BorderThickness="1" BorderBrush="Transparent" Margin="2" Padding="6,8,6,4">
                             <StackPanel>
                                 <Grid Width="36" Height="36">
-                                    <TextBlock x:Name="Fallback" Style="{StaticResource Icon}" Text="&#xE71D;" FontSize="20"
+                                    <TextBlock x:Name="Fallback" Style="{StaticResource Icon}" Text="{Binding Glyph}" FontSize="20"
                                                Foreground="{DynamicResource TextDimBrush}" Visibility="Collapsed" />
                                     <Image Source="{Binding Icon}" RenderOptions.BitmapScalingMode="HighQuality" />
                                 </Grid>
@@ -75,7 +75,8 @@
             <DropShadowEffect BlurRadius="24" ShadowDepth="6" Direction="270" Opacity="0.6" Color="Black" />
         </Border.Effect>
         <DockPanel>
-            <TextBox x:Name="SearchBox" DockPanel.Dock="Top" Style="{StaticResource SearchBox}" Tag="Search apps" Margin="0,0,0,10"
+            <TextBox x:Name="SearchBox" DockPanel.Dock="Top" Style="{StaticResource SearchBox}" Tag="Apps, settings, sums or commands…" Margin="0,0,0,10"
+                     ToolTip="Try timer 10, focus 25, 42 × 3, settings sound, files report, gh rust, yt lo-fi, wiki London or web weather"
                      AutomationProperties.Name="Search apps" TextChanged="SearchBox_TextChanged" />
 
             <!-- Quick links, then power -->
@@ -108,7 +109,7 @@
                          VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel">
                     <ListBox.Resources>
                         <DataTemplate DataType="{x:Type local:DrawerHeader}">
-                            <TextBlock Text="{Binding Text}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextDimBrush}" Margin="8,10,0,4" />
+                            <TextBlock Text="{Binding Text}" TextTrimming="CharacterEllipsis" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextDimBrush}" Margin="8,10,0,4" />
                         </DataTemplate>
                         <DataTemplate DataType="{x:Type local:DrawerRow}">
                             <ItemsControl ItemsSource="{Binding Cells}" ItemTemplate="{StaticResource CellTemplate}" Focusable="False">

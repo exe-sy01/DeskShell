@@ -12,10 +12,10 @@ namespace DeskShell.Notch;
 /// newest first, with the apps they came from on the left to narrow the list down. Windows doesn't let
 /// other apps dismiss its notifications, so Clear and Hide only take them off this list.
 /// </summary>
-sealed class NotificationsPage(NotchContext c) : NotchPage(c)
+sealed class NotificationsPage(NotchContext c, bool compact = false, bool telegram = false) : NotchPage(c)
 {
-    public override string Id => "notifications";
-    public override string Title => "Notifications";
+    public override string Id => telegram ? "telegram" : "notifications";
+    public override string Title => telegram ? "Telegram" : "Notifications";
     public override string Glyph => "";
 
     readonly TextBlock _count = UI.Label("", 22, bold: true, font: UI.Display);
@@ -29,10 +29,25 @@ sealed class NotificationsPage(NotchContext c) : NotchPage(c)
     bool _listening;
     int _loading;
 
-    sealed record Item(string Key, string Source, string App, ImageSource? Icon, bool Round, string Title, string Body, DateTime Arrived, Action Open);
+    sealed record Item(string Key, string Source, string App, ImageSource? Icon, bool Round, string Title, string Body, DateTime Arrived, Action Open, bool Friend = false);
 
     protected override UIElement Build()
     {
+        if (telegram)
+        {
+            var launch = UI.Pill("Open Telegram", () => { Context.Collapse(); TelegramDesktop.Open(); }, "\uE724", true);
+            var row = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+            DockPanel.SetDock(launch, Dock.Right);
+            var setup = UI.Round("\uE713", 28, () => { Context.Collapse(); App.Instance.ShowTelegramSetup(); }, "Telegram API settings");
+            DockPanel.SetDock(setup, Dock.Right);
+            row.Children.Add(setup);
+            row.Children.Add(launch);
+            row.Children.Add(_latest);
+            DockPanel.SetDock(row, Dock.Top);
+            return new DockPanel { Children = { row,
+                new ScrollViewer { Content = _list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } } };
+        }
+        if (compact) return new ScrollViewer { Content = _list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         var left = new DockPanel { Width = 230, Margin = new Thickness(0, 0, 14, 0) };
         var head = new StackPanel();
         head.Children.Add(_count);
@@ -54,10 +69,32 @@ sealed class NotificationsPage(NotchContext c) : NotchPage(c)
         if (!_listening)
         {
             _listening = true;
-            NotificationWatcher.Arrived += _ => { if (_list.IsVisible) Refresh(); };
-            DiscordLink.MessagesChanged += () => { if (_list.IsVisible) Refresh(); };
+            NotificationWatcher.Arrived += OnToast;
+            if (telegram) TelegramDesktop.Changed += UpdateBadge;
+            TelegramApi.FeedChanged += OnMessages;
+            DiscordLink.MessagesChanged += OnMessages;
+            _list.Unloaded += StopListening;
         }
         _ = LoadAsync();
+    }
+
+    void UpdateBadge()
+    {
+        var source = TelegramApi.Connected ? "API" : "Desktop";
+        _latest.Text = TelegramDesktop.Unread is int n ? $"{source} · {n:N0} unread" : source;
+    }
+    void OnToast(ToastItem toast) { if (!telegram || TelegramDesktop.IsTelegram(toast.AppId)) OnMessages(); }
+    void OnMessages() { if (_list.IsVisible) Refresh(); }
+
+    void StopListening(object sender, RoutedEventArgs args)
+    {
+        _list.Unloaded -= StopListening;
+        NotificationWatcher.Arrived -= OnToast;
+        TelegramDesktop.Changed -= UpdateBadge;
+        TelegramApi.FeedChanged -= OnMessages;
+        DiscordLink.MessagesChanged -= OnMessages;
+        _listening = false;
+        ++_loading;
     }
 
     async Task LoadAsync()
@@ -68,15 +105,22 @@ sealed class NotificationsPage(NotchContext c) : NotchPage(c)
 
         var cleared = App.Settings.Notch.NotificationsCleared;
         var items = new List<Item>();
-        if (App.Settings.Island.DiscordMessages)
+        if (!telegram && App.Settings.Island.DiscordMessages)
             foreach (var m in DiscordLink.Messages)
             {
                 var message = m;
                 items.Add(new Item("discord:" + m.Id, "discord", "Discord", DiscordLink.Avatar(m.Avatar), true, m.Title, m.Text, m.Arrived,
-                    () => DiscordLink.Open(message)));
+                    () => DiscordLink.Open(message), message.Friend));
             }
         foreach (var t in toasts)
         {
+            if (TelegramDesktop.IsTelegram(t.AppId))
+            {
+                items.Add(new Item($"{t.AppId}|{t.Arrived.Ticks}|{t.Title}", "telegram", "Telegram",
+                    Context.Apps.Find(TelegramDesktop.AppId)?.Icon, true, t.Title, t.Body, t.Arrived, TelegramDesktop.Open));
+                continue;
+            }
+            if (telegram) continue;
             var app = Context.Apps.Find(t.AppId);
             var target = app?.Target;
             items.Add(new Item($"{t.AppId}|{t.Arrived.Ticks}|{t.Title}", t.AppId, app?.Name ?? FallbackName(t.AppId), app?.Icon, false, t.Title, t.Body, t.Arrived,
@@ -105,6 +149,7 @@ sealed class NotificationsPage(NotchContext c) : NotchPage(c)
         _count.Text = items.Count switch { 0 => "All caught up", 1 => "1 notification", var n => $"{n} notifications" };
         _latest.Text = items.Count == 0 ? "Nothing new" : $"Latest {Ago(items[0].Arrived)}";
 
+        if (telegram) UpdateBadge();
         _actions.Children.Clear();
         if (DoNotDisturb.IsSupported)
         {
@@ -149,10 +194,17 @@ sealed class NotificationsPage(NotchContext c) : NotchPage(c)
             var bell = UI.Glyph("", 34, UI.Faint);
             bell.HorizontalAlignment = HorizontalAlignment.Center;
             empty.Children.Add(bell);
-            var words = UI.Label("No notifications", 13, brush: UI.Dim);
+            var words = UI.Label(telegram && !TelegramApi.Connected ? "No recent Windows notifications" : "No notifications", 13, brush: UI.Dim);
             words.HorizontalAlignment = HorizontalAlignment.Center;
             words.Margin = new Thickness(0, 10, 0, 0);
             empty.Children.Add(words);
+            if (telegram && !TelegramApi.Connected)
+            {
+                var hint = UI.Label("Use the gear to connect the Telegram API for previews.", 12, brush: UI.Dim);
+                hint.Margin = new Thickness(0, 6, 0, 0);
+                hint.HorizontalAlignment = HorizontalAlignment.Center;
+                empty.Children.Add(hint);
+            }
             _list.Children.Add(empty);
         }
     }
@@ -209,6 +261,7 @@ sealed class NotificationsPage(NotchContext c) : NotchPage(c)
         var when = UI.Label(UI.Ago(item.Arrived), 11, brush: UI.Dim);
         DockPanel.SetDock(when, Dock.Right);
         var top = new DockPanel { Children = { when, app } };
+        if (item.Friend) top.Children.Add(CallPage.FriendBadge());
         var title = new TextBlock
         {
             Text = item.Title, Foreground = UI.Text, FontFamily = UI.Font, FontSize = 13, FontWeight = FontWeights.SemiBold,

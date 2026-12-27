@@ -35,7 +35,7 @@ public partial class FilesWindow : Window
     public FilesWindow()
     {
         InitializeComponent();
-        ThemeManager.FollowFrame(this);
+        ThemeManager.FollowAppPalette(this, () => _layout?.Palette);
         var prefs = FileView.Prefs;
         Width = Math.Max(MinWidth, prefs.Width);
         Height = Math.Max(MinHeight, prefs.Height);
@@ -128,13 +128,18 @@ public partial class FilesWindow : Window
 
     // ---------- tabs ----------
 
-    /// <summary>Opens a folder (or Home if null) in a new tab, selecting <paramref name="select"/> if given.</summary>
+    /// <summary>Opens a folder or the configured starting location in a new tab.</summary>
     public void OpenTab(string? location, string? select = null)
     {
         var tab = new FolderTab();
         _tabs.Add(tab);
         ActivateTab(tab, load: false);
-        Navigate(location ?? Home, remember: false, select: select);
+        location ??= _layout?.StartFolder switch
+        {
+            "desktop" => FileView.Desktop, "downloads" => FileView.Downloads, "documents" => FileView.Documents,
+            "pictures" => FileView.Pictures, "videos" => FileView.Videos, _ => Home
+        };
+        if (!Navigate(location, remember: false, select: select)) Navigate(Home, remember: false);
         FitTabs();
     }
 
@@ -395,7 +400,7 @@ public partial class FilesWindow : Window
         tab.Items = new ObservableCollection<FileItem>(items);
         tab.Shown = tab.Items;
         tab.Error = error;
-        tab.Tiles = FileView.TilesFor(location);
+        tab.Tiles = FileView.TilesFor(location, _layout?.FolderView);
         if (!keepView)
         {
             tab.ScrollOffset = 0;
@@ -1020,6 +1025,7 @@ public partial class FilesWindow : Window
     void OpenItems(IReadOnlyList<FileItem> items, bool newTab = false)
     {
         if (items.Count == 0) return;
+        if (items.Count > 1 && Viewer.ViewerHost.TryOpenDefault(items.Select(i => i.Path).ToArray())) return;
         if (items.Count == 1 && items[0].IsFolder && !newTab)
         {
             Navigate(items[0].Path);
@@ -1501,6 +1507,8 @@ public partial class FilesWindow : Window
         var extras = new List<ShellMenu.Extra>();
         var one = items.Count == 1 ? items[0] : null;
         var folders = items.All(i => i.IsFolder);
+        if (ViewerCommand(items.Select(i => i.Path).ToArray(), one?.IsFolder == true) is { } viewer)
+            extras.Add(viewer);
         if (folders)
         {
             extras.Add(new("Open in new tab", () => { foreach (var f in items) OpenTab(f.Path); }));
@@ -1522,6 +1530,12 @@ public partial class FilesWindow : Window
             if (_dual != null) extras.Add(new("Open in the other pane", () => _ = OtherPaneOpen(one.Path)));
         }
         return extras;
+    }
+
+    internal static ShellMenu.Extra? ViewerCommand(IReadOnlyList<string> paths, bool folder)
+    {
+        if (paths.Count == 0 || !(folder && paths.Count == 1 || paths.All(Viewer.ViewerHost.Supports))) return null;
+        return new("Open in DeskShell Viewer", () => Viewer.ViewerHost.Launch(paths));
     }
 
     /// <summary>DeskShell's commands for the folder's background: view, sort, new, terminal, pin.</summary>
@@ -1557,6 +1571,7 @@ public partial class FilesWindow : Window
             new("New folder\tCtrl+Shift+N", NewFolder),
             new("New text document", NewTextFile),
             ShellMenu.Extra.Separator,
+            new("Open in DeskShell Viewer", () => Viewer.ViewerHost.Launch([folder])),
             new("Open in Terminal", () => FileOps.TerminalHere(folder)),
             new(pinned ? "Unpin from sidebar" : "Pin to sidebar", () => FileView.SetPinned(folder, !pinned))
         ];
@@ -1576,6 +1591,8 @@ public partial class FilesWindow : Window
         var one = items.Count == 1 ? items[0] : null;
         var folders = items.All(i => i.IsFolder);
         menu.Items.Add(Item("Open", () => OpenItems(items), "Enter", bold: true));
+        if (ViewerCommand(items.Select(i => i.Path).ToArray(), one?.IsFolder == true) is { } viewer)
+            menu.Items.Add(Item(viewer.Text, viewer.Run!));
         if (folders)
         {
             menu.Items.Add(Item("Open in new tab", () => { foreach (var f in items) OpenTab(f.Path); }));
@@ -1704,7 +1721,7 @@ public partial class FilesWindow : Window
         if (alt && key == Key.D || ctrl && key == Key.L || key == Key.F4 && mods == ModifierKeys.None) { Handle(EditAddress); return; }
         if (ctrlShift && key == Key.F) { Handle(SearchEverywhere); return; }
         if (ctrl && key == Key.F || key == Key.F3 && mods == ModifierKeys.None || ctrl && key == Key.E) { Handle(() => { SearchBox.Focus(); SearchBox.SelectAll(); }); return; }
-        if (ctrl && key == Key.T) { Handle(() => OpenTab(_tab.Location)); return; }
+        if (ctrl && key == Key.T) { Handle(() => OpenTab(_layout?.DuplicateTab == false ? null : _tab.Location)); return; }
         if (ctrl && key == Key.W) { Handle(() => CloseTab(_tab)); return; }
         if (ctrl && key == Key.N) { Handle(() => FilesHost.App?.OpenWindow(_tab.Location)); return; }
         if (ctrl && key == Key.Tab || ctrl && key == Key.PageDown) { Handle(() => ActivateTab(_tabs[(_tabs.IndexOf(_tab) + 1) % _tabs.Count])); return; }
@@ -1793,7 +1810,25 @@ public partial class FilesWindow : Window
             SidebarColumn.MinWidth = layout.Sidebar ? 150 : 0;
             SidebarColumn.Width = new GridLength(layout.Sidebar ? Math.Clamp(FileView.Prefs.SidebarWidth, 150, 420) : 0);
         }
+        if (_layout?.Palette != layout.Palette) ThemeManager.ApplyAppPalette(this, layout.Palette);
         _layout = layout;
+        Resources["FileNameSize"] = (double)Math.Clamp(layout.NameSize, 11, 18);
+        Resources["FileIconSize"] = (double)Math.Clamp(layout.IconSize, 14, Math.Clamp(layout.RowHeight, 26, 46) - 2);
+        Resources["FileModifiedWidth"] = layout.Modified ? ModifiedWidth : new GridLength(0);
+        Resources["FileTypeWidth"] = layout.Type ? TypeWidth : new GridLength(0);
+        Resources["FileSizeWidth"] = layout.Size ? SizeWidth : new GridLength(0);
+        Resources["PaneModifiedWidth"] = new GridLength(layout.Modified ? FolderPane.ModifiedColumn : 0);
+        Resources["PaneSizeWidth"] = new GridLength(layout.Size ? FolderPane.SizeColumn : 0);
+        Resources["ModifiedVisibility"] = layout.Modified ? Visibility.Visible : Visibility.Collapsed;
+        Resources["SizeVisibility"] = layout.Size ? Visibility.Visible : Visibility.Collapsed;
+        Resources["TileLabelVisibility"] = layout.TileLabels ? Visibility.Visible : Visibility.Collapsed;
+        ModifiedHeader.Visibility = layout.Modified ? Visibility.Visible : Visibility.Collapsed;
+        TypeHeader.Visibility = layout.Type ? Visibility.Visible : Visibility.Collapsed;
+        SizeHeader.Visibility = layout.Size ? Visibility.Visible : Visibility.Collapsed;
+        if (_sidePanel != null) SideColumn.Width = new GridLength(Math.Clamp(layout.PanelWidth, 240, 480));
+        PinsHeading.Visibility = HomePins.Visibility = layout.HomePins ? Visibility.Visible : Visibility.Collapsed;
+        DrivesHeading.Visibility = HomeDrives.Visibility = layout.HomeDrives ? Visibility.Visible : Visibility.Collapsed;
+        if (_tab?.Location == Home) UpdateHomeSections();
         CommandBar.Visibility = layout.CommandBar ? Visibility.Visible : Visibility.Collapsed;
         StatusBar.Visibility = layout.StatusBar ? Visibility.Visible : Visibility.Collapsed;
 
@@ -1804,7 +1839,7 @@ public partial class FilesWindow : Window
         Resources["TileHeight"] = width + 20;
         Resources["TileBodyWidth"] = width - 6;
         Resources["TileBodyHeight"] = width + 14;
-        Resources["TileImageHeight"] = width - 36;
+        Resources["TileImageHeight"] = layout.TileLabels ? width - 36 : width - 8;
     }
 
     void Splitter_DragCompleted(object sender, DragCompletedEventArgs e)
@@ -1898,6 +1933,7 @@ public partial class FilesWindow : Window
         }
         menu.Items.Add(Item("Open in new tab", () => OpenTab(item.Path)));
         menu.Items.Add(Item("Open in new window", () => FilesHost.App?.OpenWindow(item.Path)));
+        menu.Items.Add(Item("Open in DeskShell Viewer", () => Viewer.ViewerHost.Launch([item.Path])));
         if (item.IsPin)
         {
             var index = FileView.Prefs.Pins.FindIndex(p => string.Equals(p, item.Path, StringComparison.OrdinalIgnoreCase));
@@ -1918,13 +1954,21 @@ public partial class FilesWindow : Window
 
     void ShowHome()
     {
-        HomePins.ItemsSource = FileView.Prefs.Pins.Select(p => new SideItem { Name = PinName(p), Glyph = FileView.GlyphFor(p), Path = p, Detail = p, IsPin = true }).ToList();
-        _ = FillHomeDrivesAsync();
-        var recent = RecentItem.Load();
-        HomeRecent.ItemsSource = recent;
-        RecentHeading.Visibility = recent.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        UpdateHomeSections();
         UpdateStatus();
         Dispatcher.BeginInvoke(() => HomePage.Focus(), DispatcherPriority.Loaded);
+    }
+
+    void UpdateHomeSections()
+    {
+        HomePins.ItemsSource = FileView.Prefs.Pins.Select(p => new SideItem { Name = PinName(p), Glyph = FileView.GlyphFor(p), Path = p, Detail = p, IsPin = true }).ToList();
+        if (_layout?.HomeDrives != false) _ = FillHomeDrivesAsync();
+        var limit = Math.Clamp(_layout?.RecentCount ?? 16, 0, 40);
+        var recent = limit == 0 ? new List<RecentItem>() : RecentItem.Load(limit);
+        HomeRecent.ItemsSource = recent;
+        RecentHeading.Visibility = recent.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        EmptyHome.Visibility = recent.Count == 0 && _layout is { HomeDrives: false, HomePins: false }
+            ? Visibility.Visible : Visibility.Collapsed;
     }
 
     async Task FillHomeDrivesAsync()
@@ -2074,7 +2118,7 @@ public sealed class RecentItem : INotifyPropertyChanged
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public static List<RecentItem> Load()
+    public static List<RecentItem> Load(int limit = 16)
     {
         try
         {
@@ -2082,7 +2126,7 @@ public sealed class RecentItem : INotifyPropertyChanged
             return new DirectoryInfo(folder).EnumerateFiles("*.lnk")
                 .OrderByDescending(f => f.LastWriteTime)
                 .Where(f => System.IO.Path.GetExtension(System.IO.Path.GetFileNameWithoutExtension(f.Name)).Length > 0) // files, not folders
-                .Take(16)
+                .Take(limit)
                 .Select(f => new RecentItem { Name = System.IO.Path.GetFileNameWithoutExtension(f.Name), Path = f.FullName, When = f.LastWriteTime.ToString("g") })
                 .ToList();
         }

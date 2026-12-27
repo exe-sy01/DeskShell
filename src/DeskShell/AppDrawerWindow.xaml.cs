@@ -33,6 +33,7 @@ public sealed class DrawerCell : INotifyPropertyChanged
     }
 
     public string Name { get; }
+    public string Glyph { get; init; } = "\uE71D";
     public Action Launch { get; }
     /// <summary>Its AppsFolder id, for apps (pin, unpin).</summary>
     public string? AppTarget { get; init; }
@@ -120,7 +121,7 @@ public partial class AppDrawerWindow : Window
         var scale = WmNative.ScaleFor(screen.HMonitor);
         var b = screen.Bounds;
         // Out of the notch: flush with the top of the screen. Otherwise below the island.
-        var top = _notch != null ? 0 : hasIsland ? style.TopGap + style.Height + 8 : 12;
+        var top = _notch?.IsShellBar == true ? App.Settings.TopBarHeight : _notch != null ? 0 : hasIsland ? style.TopGap + style.Height + 8 : 12;
         var bottomClear = App.Instance.BottomStrip(screen);
         Height = Math.Min(_notch != null ? 740 : 720, b.Height / scale - top - bottomClear - 8);
         SetNotchLook(_notch != null);
@@ -133,10 +134,17 @@ public partial class AppDrawerWindow : Window
         Show();
         var hwnd = new WindowInteropHelper(this).Handle;
         var w = (int)Math.Round(Width * scale);
+        int offset = (b.Width - w) / 2;
+        if (_notch?.IsShellBar == true)
+        {
+            offset = Math.Clamp((int)Math.Round(_notch.AppsAnchor * scale) - w / 2, 0, Math.Max(0, b.Width - w));
+            _barOffset = offset / scale;
+            _barOrigin = _notch.AppsAnchor - _barOffset;
+        }
         var h = (int)Math.Round(Height * scale);
         // Twice: the first move may land on a monitor with a different scale and trigger a DPI resize.
         for (var i = 0; i < 2; i++)
-            Native.SetWindowPos(hwnd, Native.HWND_TOPMOST, b.X + (b.Width - w) / 2, b.Y + (int)Math.Round(top * scale), w, h, Native.SWP_SHOWWINDOW);
+            Native.SetWindowPos(hwnd, Native.HWND_TOPMOST, b.X + offset, b.Y + (int)Math.Round(top * scale), w, h, Native.SWP_SHOWWINDOW);
 
         WmNative.Activate(hwnd);
         Activate();
@@ -146,7 +154,7 @@ public partial class AppDrawerWindow : Window
         if (_notch != null)
         {
             // The notch steps aside and the drawer grows out of its place.
-            _notch.SetDrawerOpen(true);
+            _notch.SetDrawerOpen(true, Height - Panel.Margin.Bottom);
             Panel.BeginAnimation(OpacityProperty, null);
             BeginAnimation(MorphProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(380))
             {
@@ -196,13 +204,15 @@ public partial class AppDrawerWindow : Window
     // ---------- growing out of the notch ----------
 
     Notch.NotchWindow? _notch;
+    double _barOrigin, _barOffset;
     System.Windows.Media.Effects.Effect? _shadow;
 
     internal void ReplaceNotch(Notch.NotchWindow old, Notch.NotchWindow replacement)
     {
         if (_notch != old) return;
         _notch = replacement;
-        replacement.SetDrawerOpen(true);
+        replacement.SetDrawerOpen(true, Height - Panel.Margin.Bottom);
+        LayoutMorph();
     }
 
     public static readonly DependencyProperty MorphProperty = DependencyProperty.Register("Morph", typeof(double), typeof(AppDrawerWindow),
@@ -237,7 +247,16 @@ public partial class AppDrawerWindow : Window
         var h = _notch.Face.Height + (bigH - _notch.Face.Height) * p;
         var r = _notch.Face.Radius + (28 - _notch.Face.Radius) * Math.Clamp(p, 0, 1);
         var left = (Width - (w + 2 * ear)) / 2;
-        Morph.Data = Notch.NotchShape.Fill(left, w, h, ear, r);
+        if (_notch.IsShellBar)
+        {
+            p = Math.Clamp(p, 0, 1);
+            w = 48 + (bigW - 48) * p;
+            h = bigH * p;
+            r = Math.Min(24, h / 2);
+            left = Math.Clamp(_barOrigin - w / 2 - ear, 0, Width - w - 2 * ear) * (1 - p) + (Width - w - 2 * ear) / 2 * p;
+            _notch.DrawerContour(_barOffset + left, w, h, ear, r);
+        }
+        Morph.Data = Notch.NotchShape.Fill(left, w, h, ear, r, closeTop: !_notch.IsShellBar);
         // The contents fade in once there's room for them (and out first when closing), inside the shape.
         Panel.Opacity = IsOpen ? Math.Clamp((p - 0.55) / 0.45, 0, 1) : Math.Clamp((p - 0.8) / 0.2, 0, 1);
         Panel.Clip = Notch.NotchShape.Fill(left - Panel.Margin.Left, w, h, ear, r);
@@ -287,15 +306,21 @@ public partial class AppDrawerWindow : Window
         FinishRows(select: false);
     }
 
-    void ShowSearch(string query)
+    internal void ShowSearch(string query)
     {
         BeginRows();
+        var actions = QuickActions.Find(query, App.Settings.FileSearch).ToList();
+        var shortcuts = actions.Select(a => new DrawerCell(a.Name, a.Run) { Glyph = a.Glyph }).ToList();
+        bool explicitAction = actions.FirstOrDefault() is { AfterApps: false };
+        if (explicitAction)
+            AddSection(actions.Count == 1 && actions[0].Detail != null ? actions[0].Detail : "Quick actions", shortcuts);
         // Games first (they launch through their own launcher), then apps, without listing a game twice.
         var games = GameLibrary.Search(query, 6);
         var gameNames = games.Select(g => Normalize(g.Name)).ToHashSet();
         var cells = games.Select(g => new DrawerCell(g.Name, () => GameLibrary.Launch(g), GameLibrary.Picture(g, out _))).ToList();
         cells.AddRange(_apps.SearchNames(query, 36).Where(a => !gameNames.Contains(Normalize(a.Name))).Select(a => AppCell(a.Name, a.Target)));
         AddSection(null, cells);
+        if (!explicitAction) AddSection("Settings", shortcuts);
         FinishRows(select: true);
     }
 
@@ -464,6 +489,8 @@ public partial class AppDrawerWindow : Window
             return item;
         }
         Add("Open", () => Run(cell));
+        if (DockPins.ResolveAppPath(target) is { } path && File.Exists(path))
+            Add("Open file location", () => { CloseDrawer(); App.Instance.OpenFolder(Path.GetDirectoryName(path), path); });
         if (AppIndex.CanRunAsAdmin(target)) Add("Run as administrator", () => RunAsAdmin(target));
         if (DockPins.Contains("app", target))
             Add("Unpin", () =>

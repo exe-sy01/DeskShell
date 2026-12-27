@@ -28,13 +28,13 @@ public partial class TaskManagerWindow
     async void ShowDetails()
     {
         var row = Selected;
-        if (row == null || row.Kind == TaskRowKind.Section)
+        if (!_layout.Details || row == null || row.Kind == TaskRowKind.Section)
         {
             DetailsColumn.Width = new GridLength(0);
             _detailsFor = -1;
             return;
         }
-        DetailsColumn.Width = new GridLength(330);
+        DetailsColumn.Width = new GridLength(Math.Clamp(_layout.DetailsWidth, 270, 440));
         var process = SingleProcess(row);
         if (process == null)
         {

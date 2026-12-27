@@ -44,6 +44,22 @@ public partial class App : Application
     WindowEvents? _events;
     ActiveBorder? _border;
     WindowPlacer? _placer;
+    internal AutoTiler Tiler { get; } = new();
+
+    internal bool SetTiling(bool enabled, bool master)
+    {
+        var previous = (Settings.AutoTile, Settings.TileMaster);
+        (Settings.AutoTile, Settings.TileMaster) = (enabled, master);
+        if (!Settings.TrySave())
+        {
+            (Settings.AutoTile, Settings.TileMaster) = previous;
+            return false;
+        }
+        _settingsWindow?.SyncTiling();
+        Tiler.Configure();
+        Tiler.Refresh();
+        return true;
+    }
     AltTabController? _altTab;
     ClipboardHistory? _clipboard;
     Mutex? _singleInstance;
@@ -212,9 +228,12 @@ public partial class App : Application
         _ = Media.StartAsync();
         Spicetify.Configure(Settings.AutoInstallSpicetify);
         NotificationWatcher.Start();
+        TelegramDesktop.Start();
         DiscordLink.Start();
         _clipboard = new ClipboardHistory();
+        FocusTimer.Restore(System.IO.Path.Combine(Settings.Folder, "timer.json"));
         ScreenTime.Start();
+        Planner.Current.Start();
         Claude.ClaudeHub.Start(Dispatcher); // Claude Code sessions report here through their hooks
         if (Settings.Sage && Sage.SageLink.Installed) Sage.SageLink.Start(Dispatcher); // Sage (PCAssistant): optional, only if installed
         CreateBars();
@@ -230,9 +249,12 @@ public partial class App : Application
         _events.Foreground += hwnd =>
         {
             Fullscreen.CheckSoon();
+            Tiler.Request();
             mru.Touch(hwnd);
             _border.OnForeground(hwnd);
         };
+        _events.MoveSizeStart += Tiler.BeginMove;
+        _events.MoveSizeEnd += Tiler.EndMove;
         _events.MoveSizeStart += Zones.OnMoveSizeStart;
         _events.MoveSizeEnd += hwnd =>
         {
@@ -242,7 +264,11 @@ public partial class App : Application
         };
         _altTab = new AltTabController(Shell, mru) { CatchWinKey = Settings.WinKeyOpensDrawer, CatchTaskManagerKey = Settings.UseDeskShellTaskManager, CatchExplorerKey = Settings.UseDeskShellFiles };
         _altTab.WinKeyTapped += ToggleAppDrawer;
-        _altTab.TaskManagerKey += OpenTaskManager;
+        _altTab.CatchClipboard = Settings.CatchClipboard;
+        _altTab.CatchQuick = Settings.CatchQuick;
+        _altTab.CatchTray = Settings.CatchTray;
+        _altTab.CatchDockKeys = Settings.ShowDock && Settings.DockNumberKeys;
+        _altTab.TaskManagerKey += () => OpenTaskManagerCore(false);
         _altTab.ExplorerKey += () => OpenFolder(null);
         // Create the large shell only when opened or needed by a desktop tile.
         // The compact notch and app drawer do not need its tile grid or window board.
@@ -268,6 +294,7 @@ public partial class App : Application
         };
 
         GameMode.Start(Fullscreen);
+        Tiler.Configure();
         // Only accept external commands once their windows are ready.
         var home = new EventWaitHandle(false, EventResetMode.AutoReset, "DeskShell.ToggleHome");
         ThreadPool.RegisterWaitForSingleObject(home, (_, _) => Dispatcher.BeginInvoke(ToggleHome), null, Timeout.Infinite, false);
@@ -348,6 +375,9 @@ public partial class App : Application
     /// <summary>Called by the settings window after saving.</summary>
     public bool ApplySettings(Settings updated)
     {
+#if WPF_RUST
+        if (this is WpfRust.PreviewApp) return SavePreview(updated);
+#endif
         // Sage switched off or on: its notch tab goes or comes back with it.
         if (updated.Sage && !Settings.Sage && Sage.SageLink.Installed && !updated.Notch.Tabs.Contains("sage"))
         {
@@ -361,13 +391,17 @@ public partial class App : Application
         var dockChanged = updated.ShowIsland != Settings.ShowIsland || updated.IslandOnAllMonitors != Settings.IslandOnAllMonitors ||
                           updated.IslandReserveSpace != Settings.IslandReserveSpace || updated.IslandLook != Settings.IslandLook ||
                           notchChanged || islandChanged || sageChanged ||
-                          updated.DockStyle != Settings.DockStyle || !updated.DockControls.SequenceEqual(Settings.DockControls) ||
+                          updated.Floating.Enabled && updated.Floating.Shows("weather") &&
+                          (updated.WeatherCity != Settings.WeatherCity || updated.Fahrenheit != Settings.Fahrenheit) ||
+                          updated.DockStyle != Settings.DockStyle || updated.Floating != Settings.Floating || !updated.DockControls.SequenceEqual(Settings.DockControls) ||
                           updated.ShowDock != Settings.ShowDock || updated.DockOnAllMonitors != Settings.DockOnAllMonitors || Math.Abs(updated.DockHeight - Settings.DockHeight) > 0.5;
         if (!notchChanged) updated.Notch = Settings.Notch;
         if (!islandChanged) updated.Island = Settings.Island;
         if (!updated.TrySave()) return false;
 
         if (!updated.ActiveWindowBorder) _border?.Reset();
+        if (!updated.ClipboardEnabled && Settings.ClipboardEnabled) _clipboard?.Clear();
+        else if (!updated.ClipboardMedia && Settings.ClipboardMedia) _clipboard?.Store.Clear(mediaOnly: true);
         Settings = updated;
         Spicetify.Configure(Settings.AutoInstallSpicetify);
         GameMode.ApplySettings();
@@ -375,6 +409,7 @@ public partial class App : Application
         _layoutChanging = dockChanged;
         try { ThemeManager.Refresh(); }
         finally { _layoutChanging = false; }
+        _taskManager?.ApplyLayout(Settings.TaskManagerStyle);
         if (sageChanged)
         {
             if (Settings.Sage && Sage.SageLink.Installed) Sage.SageLink.Start(Dispatcher);
@@ -385,6 +420,10 @@ public partial class App : Application
         if (_altTab != null)
         {
             _altTab.Enabled = Settings.CustomAltTab;
+            _altTab.CatchClipboard = Settings.CatchClipboard;
+            _altTab.CatchQuick = Settings.CatchQuick;
+            _altTab.CatchTray = Settings.CatchTray;
+            _altTab.CatchDockKeys = Settings.ShowDock && Settings.DockNumberKeys;
             _altTab.CatchWinKey = Settings.WinKeyOpensDrawer;
             _altTab.CatchTaskManagerKey = Settings.UseDeskShellTaskManager;
             _altTab.CatchExplorerKey = Settings.UseDeskShellFiles;
@@ -398,10 +437,26 @@ public partial class App : Application
         if (taskbarChanged) ApplyWindowsTaskbar();
         if (dockChanged) RebuildBars("settings changed");
         else if (taskbarChanged) ReserveSpace();
+        Tiler.Configure();
         return true;
     }
 
     internal event Action? NotchTabsChanged;
+
+    internal void DockPage(string tab, IntPtr monitor)
+    {
+        var notch = _notches.FirstOrDefault(n => n.Screen.HMonitor == monitor) ?? _notches.FirstOrDefault();
+        if (notch != null) notch.OpenDockTab(tab);
+        else ToggleShell();
+    }
+
+    internal void MoveIsland(string source, string target)
+    {
+        var old = Settings.Floating;
+        Settings.Floating = old.Move(source, target);
+        if (!Settings.TrySave()) { Settings.Floating = old; return; }
+        foreach (var dock in _docks) dock.OrderIslands();
+    }
 
     internal bool UpdateNotchTabs(List<string> tabs)
     {
@@ -462,6 +517,12 @@ public partial class App : Application
 
     public void ResetTiles() => EnsureShell().ResetTiles();
 
+    internal void ShowTelegramSetup()
+    {
+        ShowSettings();
+        _settingsWindow?.ShowTelegram();
+    }
+
     public void ShowSettings()
     {
         if (_settingsWindow is { IsLoaded: true })
@@ -488,6 +549,13 @@ public partial class App : Application
     {
         ShowSettings();
         _settingsWindow?.ShowClockPage();
+    }
+
+    internal void ActivateDockSlot(int index, bool launch)
+    {
+        var monitor = ZoneManager.ScreenAtCursor().HMonitor;
+        var dock = _docks.FirstOrDefault(d => d.Screen.HMonitor == monitor) ?? _docks.FirstOrDefault();
+        dock?.ActivateSlot(index, launch);
     }
 
     internal void ShowDockSettings()
@@ -547,19 +615,25 @@ public partial class App : Application
     {
         var hasDock = Settings.ShowDock && (Settings.DockOnAllMonitors || screen.Primary);
         // A revealed dock overlays the app. Hovering must never resize maximised windows.
-        var dock = hasDock && !DockAutoHidesOn(screen.HMonitor) ? Settings.DockHeight : 0.0;
+        var dock = hasDock && !Settings.Floating.Top && !DockAutoHidesOn(screen.HMonitor) ? Settings.DockHeight : 0.0;
         if (!WindowsTaskbarVisible) return dock;
         return Math.Max(dock, TaskbarHider.BottomStrip(screen.Bounds) / WindowManagement.WmNative.ScaleFor(screen.HMonitor));
     }
 
+    internal static double IslandInset(AppBarScreen screen) =>
+        Settings.ShowIsland && (Settings.IslandOnAllMonitors || screen.Primary)
+            ? Settings.UseNotch ? Settings.TopBarHeight + 2 : Settings.Island.ReservedHeight : 0;
+
+    internal static double TopDockHeight(AppBarScreen screen) =>
+        Settings.ShowDock && Settings.Floating.Top && (Settings.DockOnAllMonitors || screen.Primary) ? Settings.DockHeight : 0;
+
     void ReserveSpace()
     {
         var all = AppBarScreen.FromAllScreens();
-        var islandScreens = IslandScreens(all);
-
         // Every screen gets its usable area set, so the hidden taskbar's strip goes to windows even where there's no bar.
         _workArea?.Reserve(all.Select(screen => (screen,
-            Settings.IslandReserveSpace && islandScreens.Any(s => s.HMonitor == screen.HMonitor) ? (Settings.UseNotch ? Settings.Notch.Face.Height + 2 : Settings.Island.ReservedHeight) : 0,
+            (Settings.IslandReserveSpace || TopDockHeight(screen) > 0 && !DockAutoHidesOn(screen.HMonitor) ? IslandInset(screen) : 0)
+            + (DockAutoHidesOn(screen.HMonitor) ? 0 : TopDockHeight(screen)),
             BottomStrip(screen))));
     }
 
@@ -607,6 +681,9 @@ public partial class App : Application
     /// <summary>Recreates the island and docks for the current monitors and re-reserves their screen space.</summary>
     public void RebuildBars(string why)
     {
+#if WPF_RUST
+        if (this is WpfRust.PreviewApp) return;
+#endif
         if (_quitting) return;
         Log.Info($"Rebuilding island and docks ({why})");
         HideShell();
@@ -617,6 +694,7 @@ public partial class App : Application
     void StartWatchingSystem()
     {
         _watcher = new SystemWatcher();
+        _watcher.LockChanged += locked => { SessionLocked = locked; RefreshPrivacy(); };
         void UpdateDisplays(string reason)
         {
             RebuildBars(reason);
@@ -690,6 +768,28 @@ public partial class App : Application
         _workflowWindow.OpenPage(page, sessionId);
     }
 
+    internal static bool SessionLocked { get; private set; }
+    internal static bool SensitiveHidden => Private || SessionLocked;
+
+    void RefreshPrivacy()
+    {
+        foreach (var notch in _notches) notch.RefreshPrivacy();
+        foreach (var island in _islands) island.UpdateVisibility();
+        if (SensitiveHidden) { _overview?.CloseOverview(); CancelSnip(); }
+    }
+
+    internal void ToggleNotchTab(string id)
+    {
+        if (SensitiveHidden || _notches.Count == 0) return;
+        (NotchOn(ZoneManager.ScreenAtCursor()) ?? _notches[0]).ToggleTab(id);
+    }
+
+    internal void ShowClipboard()
+    {
+        if (Private || _notches.Count == 0) return;
+        (NotchOn(ZoneManager.ScreenAtCursor()) ?? _notches[0]).OpenClipboard();
+    }
+
     public void ToggleHome()
     {
         if (_notches.Count == 0)
@@ -725,7 +825,9 @@ public partial class App : Application
 
     /// <summary>Opens the app drawer on the screen you're on, or closes it.</summary>
     /// <summary>DeskShell's Task Manager, or Windows' if the settings say so.</summary>
-    public void OpenTaskManager()
+    public void OpenTaskManager() => OpenTaskManagerCore(true);
+
+    void OpenTaskManagerCore(bool allowPreview)
     {
         if (!Settings.UseDeskShellTaskManager)
         {
@@ -734,6 +836,7 @@ public partial class App : Application
         }
         HideShell();
         _drawer?.CloseDrawer();
+        if (allowPreview && RustPreview.Launch("tasks", [])) return;
         if (_taskManager == null)
         {
             _taskManager = new TaskManagerWindow();
@@ -784,6 +887,9 @@ public partial class App : Application
     /// <summary>Windows' own notification banners are off only while the notch shows notifications instead.</summary>
     public void ApplyBanners()
     {
+#if WPF_RUST
+        if (this is WpfRust.PreviewApp) return;
+#endif
         var hide = Private || Settings.ShowIsland && Settings.UseNotch && Settings.Notch.Popups && Settings.Notch.HideWindowsBanners;
         if (hide) _ = WindowsBanners.HideAsync();
         else WindowsBanners.Restore();
@@ -841,6 +947,16 @@ public partial class App : Application
 
     public void Quit()
     {
+#if WPF_RUST
+        if (this is WpfRust.PreviewApp)
+        {
+            if (_quitting) return;
+            _quitting = true;
+            foreach (var notch in _notches.ToArray()) notch.ForceClose();
+            Shutdown();
+            return;
+        }
+#endif
         if (_quitting) return;
         _quitting = true;
         Log.Info("Quitting DeskShell");
@@ -877,14 +993,17 @@ public partial class App : Application
             if (took > 300) Log.Info($"Quitting: {name} took {took} ms");
         }
 
+        Step("tiling", Tiler.Stop);
         Step("control centre", StopCentreServices);
         Step("Task Manager", () => _taskManager?.Close());
         Step("desktop widgets", () => { _radial?.Dismiss(); _widgetLibrary?.Close(); _widgets?.Dispose(); });
         Step("screen time", ScreenTime.Save);
+        Step("planner", Planner.Current.Dispose);
         Step("Claude", Claude.ClaudeHub.Stop); // any waiting requests go back to Claude's own prompt
         Step("Sage", Sage.SageLink.Stop);
         Step("notification banners", WindowsBanners.Restore); // Windows shows its banners again while DeskShell isn't running
         Step("system watcher", () => _watcher?.Dispose());
+        Step("Telegram badge", TelegramDesktop.Stop);
         Step("notification watcher", NotificationWatcher.Stop);
         Step("Discord link", DiscordLink.Stop);
         Step("Spicetify setup", Spicetify.Dispose);
@@ -905,6 +1024,7 @@ public partial class App : Application
             _placer?.Dispose();
         });
         Step("zones", () => Zones?.Dispose());
+        Step("snip", CancelSnip);
         Step("clipboard", () => _clipboard?.Dispose());
         Step("overview", () => _overview?.Close());
         Step("settings window", () => _settingsWindow?.Close());

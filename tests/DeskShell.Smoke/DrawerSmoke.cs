@@ -133,15 +133,19 @@ internal static class DrawerSmoke
                 notch.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = Mouse.MouseEnterEvent });
                 Pump(255);
             }
+            require(WmNative.GetForegroundWindow() == ownerHandle, "Focus fixture is in front before hover");
             Hover();
+            if (WmNative.GetForegroundWindow() != ownerHandle)
+                Console.WriteLine(WmNative.GetForegroundWindow() == handle ? "Notch took foreground" : "Foreground changed outside the fixture");
             require(WmNative.GetForegroundWindow() == ownerHandle, "Hover keeps the previous app active");
             var edit = Descendants<Button>(notch).Single(b => AutomationProperties.GetName(b) == "Edit bar");
             var actions = (StackPanel)edit.Parent;
-            var mode = (Button)actions.Children[actions.Children.IndexOf(edit) - 1];
+            var mode = actions.Children.OfType<Button>().Single(b =>
+                AutomationProperties.GetName(b) is "Switch to light mode" or "Switch to dark mode");
             var glyph = (TextBlock)((Border)mode.Content).Child;
             require(mode.IsVisible && mode.ActualWidth >= 30 &&
                 mode.TranslatePoint(new Point(mode.ActualWidth, 0), actions).X <= edit.TranslatePoint(new Point(), actions).X,
-                "The mode button is visible immediately left of Edit bar");
+                "The mode button is visible in the header");
             ModeButton.Refresh(true);
             require(glyph.Text == "\uE706" && AutomationProperties.GetName(mode) == "Switch to light mode",
                 "Dark mode offers a labelled sun in the shell");
@@ -161,6 +165,10 @@ internal static class DrawerSmoke
             PostMessage(handle, 0x101, 8, unchecked((int)0xC0000001));
             Pump(75);
             require(box.Text == "not", "Backspace edits the current query");
+            box.Text = "timer 19";
+            Pump(55);
+            require(Descendants<TextBlock>(notch).Any(t => t.Text == "19 min timer" && t.IsVisible),
+                "Notch Apps shows quick actions alongside application results");
             PostMessage(handle, 0x100, 27, 1);
             PostMessage(handle, 0x101, 27, unchecked((int)0xC0000001));
             Pump(225);

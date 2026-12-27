@@ -75,22 +75,24 @@
 
         <!-- A process, an app group or a section heading -->
         <DataTemplate x:Key="ProcessRow" DataType="{x:Type local:TaskRow}">
-            <Grid Height="32" Background="Transparent" MouseLeftButtonDown="Row_MouseLeftButtonDown">
+            <Grid Height="{DynamicResource TaskRowHeight}" Background="Transparent" MouseLeftButtonDown="Row_MouseLeftButtonDown">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="{x:Static local:TaskManagerWindow.CpuWidth}" />
-                    <ColumnDefinition Width="{x:Static local:TaskManagerWindow.MemoryWidth}" />
-                    <ColumnDefinition Width="{x:Static local:TaskManagerWindow.IoWidth}" />
-                    <ColumnDefinition Width="{x:Static local:TaskManagerWindow.GpuWidth}" />
+                    <ColumnDefinition Width="{DynamicResource TaskCpuWidth}" />
+                    <ColumnDefinition Width="{DynamicResource TaskMemoryWidth}" />
+                    <ColumnDefinition Width="{DynamicResource TaskIoWidth}" />
+                    <ColumnDefinition Width="{DynamicResource TaskGpuWidth}" />
                 </Grid.ColumnDefinitions>
-                <StackPanel Orientation="Horizontal" Margin="{Binding Indent}" VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal" Margin="{Binding Indent}" VerticalAlignment="Center" ClipToBounds="True">
                     <Button Width="22" Height="22" Click="Expand_Click" Focusable="False" Visibility="{Binding ChevronVisibility}"
                             Style="{StaticResource GhostButton}" Padding="0" Margin="0,0,2,0">
                         <TextBlock Style="{StaticResource Icon}" Text="{Binding Chevron}" FontSize="9" Foreground="{DynamicResource TextDimBrush}" />
                     </Button>
-                    <Grid Width="20" Height="20" Margin="0,0,10,0" Visibility="{Binding IconVisibility}">
-                        <TextBlock Style="{StaticResource Icon}" Text="&#xE7C4;" FontSize="14" Foreground="{DynamicResource TextDimBrush}" />
-                        <Image Source="{Binding Icon}" RenderOptions.BitmapScalingMode="HighQuality" />
+                    <Grid Visibility="{DynamicResource TaskIconVisibility}">
+                        <Grid Width="20" Height="20" Margin="0,0,10,0" Visibility="{Binding IconVisibility}">
+                            <TextBlock Style="{StaticResource Icon}" Text="&#xE7C4;" FontSize="14" Foreground="{DynamicResource TextDimBrush}" />
+                            <Image Source="{Binding Icon}" RenderOptions.BitmapScalingMode="HighQuality" />
+                        </Grid>
                     </Grid>
                     <TextBlock Text="{Binding Name}" FontWeight="{Binding Weight}" FontSize="{Binding NameSize}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                     <TextBlock Text="{Binding Detail}" Foreground="{DynamicResource TextDimBrush}" Margin="8,0,0,0" VerticalAlignment="Center" FontSize="12" />
@@ -164,10 +166,10 @@
                 <Grid Margin="0,0,10,4">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="{x:Static local:TaskManagerWindow.CpuWidth}" />
-                        <ColumnDefinition Width="{x:Static local:TaskManagerWindow.MemoryWidth}" />
-                        <ColumnDefinition Width="{x:Static local:TaskManagerWindow.IoWidth}" />
-                        <ColumnDefinition Width="{x:Static local:TaskManagerWindow.GpuWidth}" />
+                        <ColumnDefinition Width="{DynamicResource TaskCpuWidth}" />
+                        <ColumnDefinition Width="{DynamicResource TaskMemoryWidth}" />
+                        <ColumnDefinition Width="{DynamicResource TaskIoWidth}" />
+                        <ColumnDefinition Width="{DynamicResource TaskGpuWidth}" />
                     </Grid.ColumnDefinitions>
                     <Button x:Name="NameHeader" Style="{StaticResource ColumnHeader}" HorizontalContentAlignment="Left" Tag="Name" Click="Header_Click" />
                     <Button x:Name="CpuHeader" Grid.Column="1" Style="{StaticResource ColumnHeader}" Tag="Cpu" Click="Header_Click" />

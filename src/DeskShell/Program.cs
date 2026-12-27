@@ -22,6 +22,11 @@ public static class Program
             Services.GraphicsResetWatcher.RunReplacement(oldPid);
             return;
         }
+        if (args.Length > 0 && args[0] == "--viewer")
+        {
+            Viewer.ViewerHost.Run(args[1..]);
+            return;
+        }
         if (args.Length > 0 && args[0] is "--files" or "--open")
         {
             Files.FilesHost.Run(args);

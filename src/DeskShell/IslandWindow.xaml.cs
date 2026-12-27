@@ -143,9 +143,11 @@ public partial class IslandWindow : Window
 
         _media.Changed += OnMediaChanged;
         NotificationWatcher.Arrived += OnNotification;
+        TelegramDesktop.Summary += OnNotification;
         DiscordLink.CallChanged += OnCallChanged;
         DiscordLink.MessageArrived += OnDiscordMessage;
-        DiscordLink.MessagesChanged += OnDiscordMessagesChanged;
+        TelegramApi.FeedChanged += OnNotificationFeedChanged;
+        DiscordLink.MessagesChanged += OnNotificationFeedChanged;
         DockPins.Items.CollectionChanged += OnItemsChanged;
         var changes = _windows as System.Collections.Specialized.INotifyCollectionChanged;
         if (changes != null) changes.CollectionChanged += OnItemsChanged;
@@ -159,9 +161,11 @@ public partial class IslandWindow : Window
         {
             _media.Changed -= OnMediaChanged;
             NotificationWatcher.Arrived -= OnNotification;
+            TelegramDesktop.Summary -= OnNotification;
             DiscordLink.CallChanged -= OnCallChanged;
             DiscordLink.MessageArrived -= OnDiscordMessage;
-            DiscordLink.MessagesChanged -= OnDiscordMessagesChanged;
+            TelegramApi.FeedChanged -= OnNotificationFeedChanged;
+            DiscordLink.MessagesChanged -= OnNotificationFeedChanged;
             DockPins.Items.CollectionChanged -= OnItemsChanged;
             if (changes != null) changes.CollectionChanged -= OnItemsChanged;
             ThemeManager.Changed -= ApplyPillColours;
@@ -308,9 +312,9 @@ public partial class IslandWindow : Window
         if (_style.Peek && !_hovered) SetPeek(true);
     }
 
-    void UpdateVisibility()
+    internal void UpdateVisibility()
     {
-        var covered = _style.HideFullscreen && App.Fullscreen?.IsCovered(Screen.HMonitor) == true;
+        var covered = App.SensitiveHidden || _style.HideFullscreen && App.Fullscreen?.IsCovered(Screen.HMonitor) == true;
         Visibility = covered ? Visibility.Hidden : Visibility.Visible;
         UpdatePageTimer();
     }
@@ -489,6 +493,9 @@ public partial class IslandWindow : Window
         people.Children.Add(_callPeople);
         people.Children.Add(_callMore);
         Columns(_callPage, headset, callTexts, people);
+        _callPage.Background = Brushes.Transparent;
+        _callPage.Cursor = Cursors.Hand;
+        _callPage.MouseLeftButtonUp += (_, e) => { e.Handled = true; OpenCallMenu(); };
 
         // Clock: time · date
         _clockTime.FontFamily = (FontFamily)FindResource("DisplayFont");
@@ -681,7 +688,7 @@ public partial class IslandWindow : Window
         {
             var app = _apps.Find(latest.AppId);
             ShowNotification(app?.Icon, false, app != null ? $"{app.Name} · {latest.Title}" : latest.Title, latest.Body);
-            _notificationClick = ShellHelper.ShowNotificationCenter;
+            _notificationClick = TelegramDesktop.IsTelegram(latest.AppId) ? TelegramDesktop.Open : ShellHelper.ShowNotificationCenter;
         }
         else
         {
@@ -700,7 +707,7 @@ public partial class IslandWindow : Window
         _notificationBody.Visibility = _style.NotificationText && body.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    void OnDiscordMessagesChanged()
+    void OnNotificationFeedChanged()
     {
         if (_pages.Count > 0 && CurrentPage == "notifications") _ = RefreshNotificationsAsync();
     }
@@ -719,9 +726,11 @@ public partial class IslandWindow : Window
     void OnNotification(ToastItem item)
     {
         if (!IsVisible || GameMode.Active || !(_style.GrowForNotifications || _style.JumpToNotifications)) return;
+        var telegram = TelegramDesktop.IsTelegram(item.AppId);
+        if (telegram && (DoNotDisturb.IsOn || App.SensitiveHidden)) return;
         var app = _apps.Find(item.AppId);
         var view = _style.GrowForNotifications
-            ? new MomentView(app?.Icon, false, app != null ? $"{app.Name} · {item.Title}" : item.Title, _style.NotificationText ? item.Body : "", ShellHelper.ShowNotificationCenter)
+            ? new MomentView(app?.Icon, false, app != null ? $"{app.Name} · {item.Title}" : item.Title, _style.NotificationText ? item.Body : "", telegram ? TelegramDesktop.Open : ShellHelper.ShowNotificationCenter)
             : null;
         StartMoment(_style.JumpToNotifications ? "notifications" : null, view);
     }
@@ -847,7 +856,7 @@ public partial class IslandWindow : Window
         _callChannel.Text = call.Channel;
         _callServer.Text = FirstWord(call.Server);
         _callServer.Visibility = string.IsNullOrEmpty(call.Server) ? Visibility.Collapsed : Visibility.Visible;
-        _callPage.ToolTip = $"{call.Channel}{(call.Server != null ? " · " + call.Server : "")}\n" + string.Join("\n", call.Peers.Select(p => p.Name));
+        _callPage.ToolTip = $"{call.Channel} · Click for voice controls\n" + string.Join("\n", call.Peers.Select(p => p.Name + (p.Friend ? " · Friend" : "")));
 
         // Room for avatars: the content area minus the headset glyph and some text
         // Room for avatars (in unscaled units): the page area minus the headset glyph and some text
@@ -924,11 +933,38 @@ public partial class IslandWindow : Window
         view.Initial.Text = view.Avatar == null && peer.Name.Length > 0 ? peer.Name[..1].ToUpperInvariant() : "";
         view.Badge.Visibility = peer.Muted || peer.Deafened ? Visibility.Visible : Visibility.Collapsed;
         ((TextBlock)view.Badge.Child).Text = peer.Deafened ? "\uE74F" : "\uE720";
-        view.Root.ToolTip = peer.Name + (peer.Deafened ? " · deafened" : peer.Muted ? " · muted" : "");
+        view.Root.ToolTip = peer.Name + (peer.Friend ? " · Friend" : "") + " · " + peer.Status;
         if (view.Speaking == peer.Speaking) return;
         view.Speaking = peer.Speaking;
         // The glow: a ring in the accent colour fades in while they talk
         view.Ring.BeginAnimation(OpacityProperty, new DoubleAnimation(peer.Speaking ? 1 : 0, TimeSpan.FromMilliseconds(peer.Speaking ? 90 : 250)));
+    }
+
+    void OpenCallMenu()
+    {
+        if (App.Private || DiscordLink.Call is not { } call) return;
+        var menu = new ContextMenu { PlacementTarget = _callPage, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        void Choice(string label, string action, VoicePeer target, bool value, bool enabled = true)
+        {
+            var item = new MenuItem { Header = label.Replace("_","__"), IsEnabled = enabled && !DiscordLink.Busy(call.Client) };
+            item.Click += async (_, _) =>
+            {
+                if (!await DiscordLink.SetVoice(call, action, target.Id, value) && IsVisible && !App.Private)
+                    _callPage.ToolTip = "Change unconfirmed. Check Discord.";
+            };
+            menu.Items.Add(item);
+        }
+        if (call.Controls && call.Self is { } me)
+        {
+            Choice(me.SelfMuted ? "Unmute myself" : "Mute myself", "mic", me, !me.SelfMuted, !me.SelfDeafened);
+            Choice(me.SelfDeafened ? "Undeafen myself" : "Deafen myself", "deaf", me, !me.SelfDeafened);
+            if (call.Peers.Count > 1) menu.Items.Add(new Separator());
+            foreach (var peer in call.Peers.Where(p => p != me))
+                Choice($"{(peer.LocalMuted ? "Unmute" : "Mute")} {peer.Name} for me{(peer.Friend ? " · Friend" : "")}",
+                    "local", peer, !peer.LocalMuted);
+        }
+        else menu.Items.Add(new MenuItem { Header = "Restart Discord with the updated AIChat plugin", IsEnabled = false });
+        menu.IsOpen = true;
     }
 
     // ---------- pinned programs ----------

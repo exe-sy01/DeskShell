@@ -140,6 +140,13 @@ public static class FolderReader
 {
     public static List<FolderEntry> Read(string folder, bool showHidden, CancellationToken cancel = default)
     {
+#if WPF_RUST
+        try { return WpfRust.List(folder, showHidden, false, cancel); }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Log.Error("Rust folder fallback", ex);
+        }
+#endif
         var options = new EnumerationOptions { IgnoreInaccessible = true, AttributesToSkip = 0, ReturnSpecialDirectories = false, BufferSize = 64 * 1024 };
         var entries = new FileSystemEnumerable<FolderEntry>(folder,
             (ref FileSystemEntry e) => new FolderEntry(e.FileName.ToString(), e.IsDirectory, e.IsDirectory ? 0 : e.Length,

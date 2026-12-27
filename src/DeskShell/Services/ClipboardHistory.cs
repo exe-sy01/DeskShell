@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
@@ -6,25 +6,21 @@ using System.Windows.Threading;
 
 namespace DeskShell.Services;
 
-/// <summary>
-/// Remembers the last 30 pieces of text you copied, in memory only (nothing is written to disk).
-/// Text that password managers mark as private is skipped.
-/// </summary>
 public sealed class ClipboardHistory : IDisposable
 {
     const int WM_CLIPBOARDUPDATE = 0x031D;
-    const int Max = 30;
+    readonly HwndSource? _source;
+    uint _last;
+    bool _disposed;
+    internal ClipStore Store { get; }
 
-    readonly HwndSource _source;
-    string? _ignoreNext;
+    internal ClipboardHistory(ClipStore store) => Store = store;
 
-    public ObservableCollection<string> Items { get; } = new();
-
-    /// <summary>When the newest item was copied.</summary>
-    public DateTime LastCopied { get; private set; } = DateTime.Now;
-
-    public ClipboardHistory()
+    public ClipboardHistory() : this(new ClipStore(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "DeskShell", "ClipboardPins")))
     {
+        try { Store.LoadPins(); }
+        catch (Exception ex) { Log.Error("Could not read clipboard pins", ex); }
         _source = new HwndSource(new HwndSourceParameters("DeskShellClipboard") { Width = 0, Height = 0, WindowStyle = 0 });
         _source.AddHook(WndProc);
         AddClipboardFormatListener(_source.Handle);
@@ -32,73 +28,59 @@ public sealed class ClipboardHistory : IDisposable
 
     IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (msg == WM_CLIPBOARDUPDATE)
+        if (msg == WM_CLIPBOARDUPDATE && !App.Private && (App.Settings.ClipboardEnabled || App.Instance.AwaitingSnip))
             Dispatcher.CurrentDispatcher.BeginInvoke(Capture, DispatcherPriority.Background);
         return IntPtr.Zero;
     }
 
-    void Capture()
+    async void Capture()
     {
-        for (var attempt = 0; attempt < 3; attempt++)
+        var sequence = GetClipboardSequenceNumber();
+        for (int attempt = 0; attempt < 3; attempt++)
         {
+            if (_disposed || App.Private || sequence == _last || sequence != GetClipboardSequenceNumber()) return;
+            bool snip = App.Instance.AwaitingSnip && SnipPreview.FromSnippingTool();
+            if (!snip && !App.Settings.ClipboardEnabled) return;
             try
             {
-                if (Clipboard.ContainsData("ExcludeClipboardContentFromMonitorProcessing") ||
-                    Clipboard.ContainsData("Clipboard Viewer Ignore") ||
-                    !Clipboard.ContainsText())
-                    return;
-
-                var text = Clipboard.GetText();
-                if (string.IsNullOrWhiteSpace(text)) return;
-                if (text == _ignoreNext)
+                if (Clipboard.GetDataObject() is { } data && ClipStore.Read(data, App.Settings.ClipboardMedia, snip) is { } clip)
                 {
-                    _ignoreNext = null;
-                    return;
+                    if (App.Private || sequence != GetClipboardSequenceNumber()) return;
+                    if (snip && clip.Picture != null) App.Instance.PreviewSnip(clip);
+                    if (App.Settings.ClipboardEnabled && (clip.Kind == ClipKind.Text || App.Settings.ClipboardMedia))
+                        Store.Add(clip);
                 }
-
-                LastCopied = DateTime.Now;
-                Items.Remove(text);
-                Items.Insert(0, text);
-                while (Items.Count > Max) Items.RemoveAt(Items.Count - 1);
+                _last = sequence;
                 return;
             }
-            catch (COMException)
-            {
-                // Another app has the clipboard open; try again shortly.
-                Thread.Sleep(40);
-            }
-            catch (Exception ex)
-            {
-                Log.Error("Could not read the clipboard", ex);
-                return;
-            }
+            catch (COMException) { await Task.Delay(40); }
+            catch (Exception ex) { Log.Error("Could not read the clipboard", ex); return; }
         }
     }
 
-    /// <summary>Puts an earlier item back on the clipboard and moves it to the top.</summary>
-    public void Restore(string text)
+    internal bool Restore(Clip clip)
     {
         try
         {
-            _ignoreNext = text;
-            Clipboard.SetDataObject(text, true);
-            Items.Remove(text);
-            Items.Insert(0, text);
+            Clipboard.SetDataObject(clip.Data(), true);
+            _last = GetClipboardSequenceNumber();
+            Store.Add(clip);
+            return true;
         }
-        catch (Exception ex)
-        {
-            Log.Error("Could not set the clipboard", ex);
-        }
+        catch (Exception ex) { Log.Error("Could not set the clipboard", ex); return false; }
     }
 
-    public void Clear() => Items.Clear();
+    public void Clear() => Store.Clear();
 
     public void Dispose()
     {
+        _disposed = true;
+        if (_source == null) return;
         RemoveClipboardFormatListener(_source.Handle);
         _source.Dispose();
     }
 
+    [DllImport("user32.dll")] internal static extern uint GetClipboardSequenceNumber();
     [DllImport("user32.dll")] static extern bool AddClipboardFormatListener(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
 }

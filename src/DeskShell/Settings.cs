@@ -97,6 +97,9 @@ public sealed class IslandStyle
     public bool CallKeepsOpen { get; set; }
 
     /// <summary>DMs and direct mentions from Discord (sent by the same plugin) count as notifications.</summary>
+    public bool TelegramNotifications { get; set; } = true;
+    public bool TelegramCountAlerts { get; set; } = true;
+    public bool TelegramPreviews { get; set; } = true;
     public bool DiscordMessages { get; set; } = true;
 
     // Dynamic moments
@@ -210,7 +213,7 @@ public sealed class NotchStyle
     public int HoverDelay { get; set; } = 250;
     public bool Seconds { get; set; }
     /// <summary>Tabs in the bar, in order.</summary>
-    public List<string> Tabs { get; set; } = ["home", "claude", "windows", "system", "clipboard", "notes", "focus", "files", "apps", "weather", "media", "screentime"];
+    public List<string> Tabs { get; set; } = ["home", "quick", "planner", "claude", "windows", "system", "clipboard", "notes", "focus", "files", "apps", "weather", "media", "screentime"];
     /// <summary>New notifications (and Discord DMs and mentions) pop out of the notch for a few seconds.</summary>
     public bool Popups { get; set; } = true;
     public double PopupSeconds { get; set; } = 6;
@@ -244,14 +247,29 @@ public sealed record WallpaperSync(bool Enabled = false, bool UseProfiles = fals
 
 public sealed record DockLayout(bool ShowSystem = true, bool SeparateSystem = true,
     bool WindowTitles = true, bool ShowDate = true, bool ClockSeconds = false, bool HideWhenMaximised = false,
-    bool AutoHide = false, string RevealZone = "edge")
+    bool AutoHide = false, string RevealZone = "edge", bool Overlap = false)
 {
     internal bool AutoHidesOn(IntPtr monitor, IReadOnlySet<IntPtr>? maximised) =>
-        AutoHide || (HideWhenMaximised && maximised?.Contains(monitor) == true);
+        AutoHide || Overlap || (HideWhenMaximised && maximised?.Contains(monitor) == true);
 }
 
 public sealed record ExplorerLayout(bool Sidebar = true, bool CommandBar = true, bool StatusBar = true,
-    int RowHeight = 30, int TileWidth = 120);
+    int RowHeight = 30, int TileWidth = 120, string Palette = "", int NameSize = 13, int IconSize = 20,
+    bool Modified = true, bool Type = true, bool Size = true, int PanelWidth = 320,
+    int RecentCount = 16, bool HomePins = true, bool HomeDrives = true, string FolderView = "auto",
+    string StartFolder = "home", bool TileLabels = true, bool DuplicateTab = true);
+
+public sealed record ViewerLayout(string Palette = "", string Canvas = "dark", bool Filmstrip = true,
+    int StripHeight = 58, int TileWidth = 202, bool Labels = true, int Sort = 0, bool AutoCompare = true,
+    string Zoom = "fit", int ZoomStep = 18, bool Pixelated = false, bool Wrap = true, int SlideSeconds = 4,
+    bool Autoplay = true, bool Animate = true, int Volume = 65, int Speed = 100, bool Loop = false,
+    bool AlwaysOnTop = false);
+
+public sealed record TaskManagerLayout(string Palette = "", string StartPage = "Processes", int Interval = 1000,
+    string Sort = "Name", bool Descending = false, int RowHeight = 32, bool Cpu = true, bool Memory = true,
+    bool Io = true, bool Gpu = true, bool Icons = true, bool Details = true, int DetailsWidth = 330,
+    int Heat = 100, bool GraphGrid = true, int GraphThickness = 2, bool AlwaysOnTop = false,
+    bool Background = true, bool System = true);
 
 /// <summary>User settings, stored as editable JSON in %APPDATA%\DeskShell\settings.json.</summary>
 public sealed class Settings
@@ -263,10 +281,22 @@ public sealed class Settings
     public string AppDrawerHotkey { get; set; } = "Alt+Shift+Space";
     /// <summary>A tap of the Windows key opens the app drawer instead of the Start menu (Win+ shortcuts still work).</summary>
     public bool WinKeyOpensDrawer { get; set; } = true;
+    public bool DockNumberKeys { get; set; }
+    public bool ClipboardEnabled { get; set; } = true;
+    public bool ClipboardMedia { get; set; }
+    public bool ClipboardKey { get; set; }
+    public bool QuickSettingsKey { get; set; }
+    public bool TrayKey { get; set; }
+    public bool CodeActions { get; set; }
+    [JsonIgnore] internal bool CatchQuick => QuickSettingsKey && ShowIsland && UseNotch;
+    [JsonIgnore] internal bool CatchTray => TrayKey && ShowIsland && UseNotch;
+    [JsonIgnore] internal bool CatchClipboard => ClipboardKey && ShowIsland && UseNotch;
     /// <summary>Ctrl+Shift+Esc and the Tools menus open DeskShell's Task Manager instead of Windows'.</summary>
     public bool UseDeskShellTaskManager { get; set; } = true;
     /// <summary>Win+E and DeskShell's folder links open DeskShell's file explorer instead of Windows'.</summary>
     public bool UseDeskShellFiles { get; set; } = true;
+    /// <summary>Use Viewer for media opened inside DeskShell only. Windows file associations stay untouched.</summary>
+    public bool UseDeskShellViewer { get; set; }
     /// <summary>Tools, the app drawer and "Open in Terminal" open DeskShell's terminal instead of Windows Terminal.</summary>
     public bool UseDeskShellTerminal { get; set; } = true;
     /// <summary>Windows opens every folder (from the desktop, other apps…) in DeskShell's file explorer.</summary>
@@ -290,7 +320,7 @@ public sealed class Settings
     /// <summary>The island page last shown: music, notifications, windows or programs.</summary>
     public string IslandPage { get; set; } = "windows";
     public IslandStyle Island { get; set; } = new();
-    /// <summary>"notch" (a small clock that grows into the Home panel) or "pill" (the classic island with pages).</summary>
+    /// <summary>"notch" (a small clock that grows into the Home panel), "shell" (full-width controls) or "pill" (the classic island with pages).</summary>
     public string IslandLook { get; set; } = "notch";
     public NotchStyle Notch { get; set; } = new();
     public ThemeSettings Theme { get; set; } = new();
@@ -300,7 +330,9 @@ public sealed class Settings
     public string TranslateKey { get; set; } = "Ctrl+Alt+T";
     public string ParkKey { get; set; } = "Ctrl+Alt+P";
 
-    [JsonIgnore] public bool UseNotch => IslandLook == "notch";
+    [JsonIgnore] public bool UseNotch => IslandLook is "notch" or "shell";
+    [JsonIgnore] public bool UseShellBar => IslandLook == "shell";
+    [JsonIgnore] internal int TopBarHeight => UseShellBar ? Math.Max(40, Notch.Face.Height) : Notch.Face.Height;
 
     /// <summary>Leave Windows' own taskbar on screen, with the tray icons, alongside the island.</summary>
     public bool ShowWindowsTaskbar { get; set; }
@@ -312,9 +344,12 @@ public sealed class Settings
     public double DockHeight { get; set; } = 64;
 
     public DockLayout DockStyle { get; set; } = new();
+    public FloatingLayout Floating { get; set; } = new();
     public List<string> DockControls { get; set; } = ["tray", "network", "volume", "battery", "notifications", "darkmode", "clock", "desktop"];
     public WallpaperSync Wallpaper { get; set; } = new();
     public ExplorerLayout ExplorerStyle { get; set; } = new();
+    public ViewerLayout ViewerStyle { get; set; } = new();
+    public TaskManagerLayout TaskManagerStyle { get; set; } = new();
 
     // General
     public bool SetupCompleted { get; set; }
@@ -341,6 +376,9 @@ public sealed class Settings
     public bool ActiveWindowBorder { get; set; } = true;
     public string BorderColor { get; set; } = "#3FB8C2";
     public bool SnapZones { get; set; } = true;
+    public bool ShellMotion { get; set; } = true;
+    public bool AutoTile { get; set; }
+    public bool TileMaster { get; set; }
     public int ZoneGap { get; set; } = 8;
     /// <summary>Monitor device name → zone layout id.</summary>
     public Dictionary<string, string> ZoneLayouts { get; set; } = new();
@@ -380,8 +418,13 @@ public sealed class Settings
         new("tray", 2, 2),
     };
 
+#if WPF_RUST
+    internal const string ProfileDirectory = WpfRust.Profile;
+#else
+    internal const string ProfileDirectory = "DeskShell";
+#endif
     public static string Folder { get; } =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "DeskShell");
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), ProfileDirectory);
 
     public static string FilePath => Path.Combine(Folder, "settings.json");
 
@@ -462,6 +505,12 @@ public sealed class Settings
 
     void Migrate()
     {
+        if (!Migrations.Contains("notch-quick-planner"))
+        {
+            Migrations.Add("notch-quick-planner");
+            foreach (var tab in new[] { "planner", "quick" })
+                if (!Notch.Tabs.Contains(tab)) Notch.Tabs.Insert(Math.Min(1, Notch.Tabs.Count), tab);
+        }
         if ((Wallpaper.LightFile != "" || Wallpaper.DarkFile != "") &&
             Services.WallpaperDisplay.Connected().FirstOrDefault() is { } first)
             Wallpaper = Wallpaper.BindLegacyPair(first.Id);
@@ -616,6 +665,15 @@ public sealed class Settings
         ];
         var used = new Dictionary<(uint, uint), string>();
         if (UseDeskShellFiles) used.Add((Native.MOD_WIN, 0x45), "File explorer");
+        if (CatchClipboard) used.Add((Native.MOD_WIN, 0x56), "Clipboard");
+        if (CatchQuick) used.Add((Native.MOD_WIN, 'A'), "Quick settings");
+        if (CatchTray) used.Add((Native.MOD_WIN, 'B'), "Background apps");
+        if (ShowDock && DockNumberKeys)
+            for (uint key = '1'; key <= '9'; key++)
+            {
+                used.Add((Native.MOD_WIN, key), "Dock shortcuts");
+                used.Add((Native.MOD_WIN | Native.MOD_SHIFT, key), "Dock shortcuts");
+            }
         if (UseDeskShellTaskManager) used.Add((Native.MOD_CONTROL | Native.MOD_SHIFT, 0x1B), "Task Manager");
         if (CustomAltTab)
         {

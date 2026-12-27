@@ -30,6 +30,9 @@ internal sealed class SystemWatcher : IDisposable
     public event Action? Resumed;
     /// <summary>Explorer restarted (its taskbar is back and tray apps re-registered with it).</summary>
     public event Action? ExplorerRestarted;
+    public event Action<bool>? LockChanged;
+    [DllImport("wtsapi32.dll")] static extern bool WTSRegisterSessionNotification(nint hwnd, uint flags);
+    [DllImport("wtsapi32.dll")] static extern bool WTSUnRegisterSessionNotification(nint hwnd);
 
     public SystemWatcher() : this(ExplorerTaskbarHandle) { }
 
@@ -40,6 +43,7 @@ internal sealed class SystemWatcher : IDisposable
         // A normal (not message-only) hidden window, because only those receive broadcasts.
         _window = new HwndSource(new HwndSourceParameters("DeskShellSystemWatcher") { Width = 0, Height = 0, WindowStyle = 0 });
         _window.AddHook(WndProc);
+        WTSRegisterSessionNotification(_window.Handle, 0);
 
         var dispatcher = Dispatcher.CurrentDispatcher;
         _displayDelay = Delay(TimeSpan.FromSeconds(1.5), () => DisplaysChanged?.Invoke(), dispatcher);
@@ -69,7 +73,8 @@ internal sealed class SystemWatcher : IDisposable
 
     IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (msg == WM_DISPLAYCHANGE)
+        if (msg == 0x02B1 && (wParam == 7 || wParam == 8)) LockChanged?.Invoke(wParam == 7);
+        else if (msg == WM_DISPLAYCHANGE)
         {
             Log.Info("Display setup changed");
             Restart(_displayDelay);
@@ -114,6 +119,7 @@ internal sealed class SystemWatcher : IDisposable
         _displayDelay.Stop();
         _resumeDelay.Stop();
         _explorerDelay.Stop();
+        WTSUnRegisterSessionNotification(_window.Handle);
         _window.Dispose();
     }
 

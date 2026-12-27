@@ -142,7 +142,7 @@ public partial class SettingsWindow
     void DrawClockPreview()
     {
         if (_loadingFace || !ClockPage.IsVisible) return;
-        FaceDisabledHint.Visibility = ShowIsland.IsChecked == true && UseNotch.IsChecked == true
+        FaceDisabledHint.Visibility = ShowIsland.IsChecked == true && !PillChoice.IsSelected
             ? Visibility.Collapsed : Visibility.Visible;
         _loadingFace = true;
         FaceHeight.Minimum = FaceDate.IsChecked == true ? 40 : 28;

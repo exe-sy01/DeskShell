@@ -285,6 +285,7 @@ public sealed class PerformancePage : Grid
         public Grid Detail = null!;
         public TextBlock Subtitle = null!, Big = null!, Caption = null!, ScaleTop = null!;
         public HistoryGraph Graph = null!;
+        public TextBlock HistoryLength = null!;
         public Grid Axis = null!;
         public readonly Dictionary<string, TextBlock> Facts = new();
     }
@@ -295,6 +296,16 @@ public sealed class PerformancePage : Grid
     MachineSample? _last;
     string _adapters = "", _adapterDetail = "";
     long _adaptersAt = -1;
+
+    internal void ApplyLayout(TaskManagerLayout layout, int interval)
+    {
+        foreach (var s in _sections)
+        {
+            s.Graph.ShowGrid = layout.GraphGrid;
+            s.Graph.Thickness = Math.Clamp(layout.GraphThickness, 1, 5);
+            s.HistoryLength.Text = $"{s.Graph.Capacity * interval / 1000} seconds";
+        }
+    }
 
     public PerformancePage()
     {
@@ -630,7 +641,7 @@ public sealed class PerformancePage : Grid
         SetRow(plot, 2);
 
         // Row 3: time axis (and, for two series, a legend added later)
-        var seconds = Text(11, "TextDimBrush");
+        var seconds = s.HistoryLength = Text(11, "TextDimBrush");
         seconds.Text = $"{s.Graph.Capacity} seconds";
         var zero = Text(11, "TextDimBrush");
         zero.Text = "0";

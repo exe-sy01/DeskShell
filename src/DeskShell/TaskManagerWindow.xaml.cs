@@ -26,7 +26,11 @@ public partial class TaskManagerWindow : Window
 {
     public static readonly GridLength CpuWidth = new(84), MemoryWidth = new(104), IoWidth = new(96), GpuWidth = new(76);
 
+#if WPF_RUST
+    readonly PreviewSampler _sampler = new();
+#else
     readonly ProcessSampler _sampler = new();
+#endif
     readonly DispatcherTimer _timer;
     readonly ObservableCollection<TaskRow> _rows = new();
     readonly Dictionary<string, TaskRow> _groups = new();
@@ -42,24 +46,30 @@ public partial class TaskManagerWindow : Window
     bool _sampling, _closed;
     string _sort = "Name";
     bool _descending;
+    TaskManagerLayout _layout = new();
     TaskRow? _armed;
     DispatcherTimer? _armTimer;
 
     public TaskManagerWindow()
     {
         InitializeComponent();
-        ThemeManager.FollowFrame(this);
-        UpdateHeatColours();
+        ThemeManager.FollowAppPalette(this, () => _layout.Palette);
         ThemeManager.Changed += UpdateHeatColours;
 
         Processes.ItemsSource = _rows;
         PerformanceHost.Content = _performance;
 
         _timer = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) => _ = TickAsync(), Dispatcher);
+        ApplyLayout(App.Settings.TaskManagerStyle);
         Loaded += (_, _) =>
         {
+            var page = _layout.StartPage switch
+            {
+                "Performance" => PerformanceTab, "Startup" => StartupTab, "Services" => ServicesTab, _ => ProcessesTab
+            };
+            page.IsChecked = true;
             _ = TickAsync();
-            Processes.Focus();
+            if (page == ProcessesTab) Processes.Focus();
         };
         Closed += (_, _) =>
         {
@@ -72,13 +82,43 @@ public partial class TaskManagerWindow : Window
         };
     }
 
+    internal void ApplyLayout(TaskManagerLayout layout)
+    {
+        if (IsLoaded && _layout == layout) return;
+        bool sortChanged = !IsLoaded || _layout.Sort != layout.Sort || _layout.Descending != layout.Descending;
+        _layout = layout;
+        Topmost = layout.AlwaysOnTop;
+        ThemeManager.ApplyAppPalette(this, layout.Palette);
+        int interval = layout.Interval is 500 or 2000 or 5000 ? layout.Interval : 1000;
+        if (_timer.Interval.TotalMilliseconds != interval) _performance.Clear();
+        _timer.Interval = TimeSpan.FromMilliseconds(interval);
+        _performance.ApplyLayout(layout, interval);
+        Resources["TaskRowHeight"] = (double)Math.Clamp(layout.RowHeight, 26, 52);
+        Resources["TaskIconVisibility"] = layout.Icons ? Visibility.Visible : Visibility.Collapsed;
+        void Column(Button header, GridLength width, bool show)
+        {
+            Resources[$"Task{header.Tag}Width"] = show ? width : new GridLength(0);
+            header.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        }
+        Column(CpuHeader, CpuWidth, layout.Cpu);
+        Column(MemoryHeader, MemoryWidth, layout.Memory);
+        Column(IoHeader, IoWidth, layout.Io);
+        Column(GpuHeader, GpuWidth, layout.Gpu);
+        if (sortChanged) { _sort = layout.Sort; _descending = layout.Descending; }
+        if (_sort != "Name" && !new[] { CpuHeader, MemoryHeader, IoHeader, GpuHeader }
+            .Any(h => Equals(h.Tag, _sort) && h.Visibility == Visibility.Visible)) _sort = "Name";
+        UpdateHeatColours();
+        if (IsLoaded) { ShowDetails(); _ = TickAsync(); }
+    }
+
     // Rows keep these brushes between samples. Recolour the existing instances in place.
     void UpdateHeatColours()
     {
+        var colour = ThemeManager.AppPalette(_layout.Palette).Accent;
         for (var i = 0; i < _heat.Length; i++)
         {
             _heat[i] ??= new SolidColorBrush();
-            _heat[i].Color = ThemeManager.Current.Accent with { A = (byte)(i * 0x0B) };
+            _heat[i].Color = colour with { A = (byte)(i * 11 * Math.Clamp(_layout.Heat, 0, 200) / 100) };
         }
         UpdateHeaders();
     }
@@ -265,6 +305,8 @@ public partial class TaskManagerWindow : Window
         var desired = new List<TaskRow>();
         foreach (var (name, groups) in sections)
         {
+            if (search.Length == 0 && (name == "Background processes" && !_layout.Background ||
+                name == "Windows processes" && !_layout.System)) continue;
             var shown = groups.Where(g => Matches(g, search)).ToList();
             if (shown.Count == 0) continue;
             if (!_sections.TryGetValue(name, out var heading))

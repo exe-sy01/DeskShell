@@ -148,6 +148,24 @@ public static class ThemeManager
     /// <summary>A closed window's resources no longer need updating (and shouldn't be kept alive).</summary>
     public static void Release(ResourceDictionary resources) => _windows.Remove(resources);
 
+    internal static ThemePalette AppPalette(string? key) =>
+        key != null && Presets.TryGetValue(key, out var palette) ? palette : Current;
+
+    internal static void ApplyAppPalette(Window window, string? key)
+    {
+        var palette = AppPalette(key);
+        Put(window.Resources, palette);
+        ApplyFrame(new WindowInteropHelper(window).Handle, palette);
+    }
+
+    internal static void FollowAppPalette(Window window, Func<string?> key)
+    {
+        void Update() => ApplyAppPalette(window, key());
+        Changed += Update;
+        window.SourceInitialized += (_, _) => ApplyFrame(new WindowInteropHelper(window).Handle, AppPalette(key()));
+        window.Closed += (_, _) => Changed -= Update;
+    }
+
     /// <summary>Native captions are outside WPF's resource tree. Update them on the same palette change.</summary>
     internal static void FollowFrame(Window window)
     {

@@ -21,9 +21,21 @@ public partial class SettingsWindow : Window
         InitializeComponent();
         ThemeManager.FollowFrame(this);
         Load();
+#if WPF_RUST
+        InstallButton.IsEnabled = false;
+        ClaudeConnect.IsEnabled = false;
+        PreviewWidgets.IsEnabled = false;
+        PreviewRadial.IsEnabled = false;
+        PreviewReset.IsEnabled = false;
+        InstallNote.Text = "WPF + Rust preview. Settings are saved in the separate preview profile.";
+#endif
         AppearanceNav.IsChecked = true;
         DockPins.Items.CollectionChanged += DockPinsChanged;
         App.Instance.NotchTabsChanged += LiveNotchTabsChanged;
+        TelegramApi.Changed += UpdateTelegramStatus;
+        UpdateTelegramStatus();
+        DiscordLink.CallChanged += UpdateDiscordStatus;
+        UpdateDiscordStatus();
         App.Instance.Spicetify.Changed += UpdateSpicetifyStatus;
         AutoInstallSpicetify.Checked += (_, _) => UpdateSpicetifyStatus();
         AutoInstallSpicetify.Unchecked += (_, _) => UpdateSpicetifyStatus();
@@ -32,24 +44,86 @@ public partial class SettingsWindow : Window
         {
             DockPins.Items.CollectionChanged -= DockPinsChanged;
             App.Instance.NotchTabsChanged -= LiveNotchTabsChanged;
+            TelegramApi.Changed -= UpdateTelegramStatus;
+            TelegramQr.Source = null;
+            TelegramHash.Clear();
+            TelegramTwoStep.Clear();
+            DiscordLink.CallChanged -= UpdateDiscordStatus;
             App.Instance.Spicetify.Changed -= UpdateSpicetifyStatus;
         };
     }
 
+    void UpdateTelegramStatus()
+    {
+        TelegramApiStatus.Text = TelegramApi.Status;
+        var configured = TelegramApi.Configured;
+        TelegramSetup.Visibility = configured ? Visibility.Collapsed : Visibility.Visible;
+        TelegramDisconnect.Visibility = configured ? Visibility.Visible : Visibility.Collapsed;
+        TelegramDisconnect.Content = TelegramApi.Connected ? "Sign out of DeskShell" : "Reset connection";
+        TelegramVerification.Visibility = TelegramApi.NeedsPassword ? Visibility.Visible : Visibility.Collapsed;
+        TelegramQr.Source = TelegramApi.Link is { } link ? ControlCentre.Qr(link) : null;
+        TelegramQr.Visibility = TelegramQr.Source == null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    void ConnectTelegram_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            int.TryParse(TelegramId.Text, out var id);
+            TelegramApi.Connect(id, TelegramHash.Password.Trim());
+            TelegramHash.Clear();
+        }
+        catch (ArgumentException ex) { TelegramApiStatus.Text = ex.Message; }
+        catch { TelegramApiStatus.Text = "Could not save the Telegram connection."; }
+    }
+
+    async void VerifyTelegram_Click(object sender, RoutedEventArgs e)
+    {
+        try { await TelegramApi.PasswordAsync(TelegramTwoStep.Password); }
+        catch { TelegramApiStatus.Text = "Verification failed. Check your password and connection."; }
+        finally { TelegramTwoStep.Clear(); }
+    }
+
+    async void DisconnectTelegram_Click(object sender, RoutedEventArgs e)
+    {
+        TelegramDisconnect.IsEnabled = false;
+        try { await TelegramApi.DisconnectAsync(); }
+        finally { TelegramDisconnect.IsEnabled = true; }
+    }
+
+    void UpdateDiscordStatus() => DiscordStatus.Text = DiscordLink.ConnectionStatus;
     internal void ShowDockPage() => DockNav.IsChecked = true;
 
     void CheckSpicetify_Click(object sender, RoutedEventArgs e) => App.Instance.Spicetify.Check();
 
     void UpdateSpicetifyStatus()
     {
+#if WPF_RUST
+        CheckSpicetify.IsEnabled = false;
+        SpicetifyStatus.Text = "The installed desktop keeps its Spotify connection during the preview.";
+#else
         bool enabled = AutoInstallSpicetify.IsChecked == true;
         CheckSpicetify.IsEnabled = enabled && App.Settings.AutoInstallSpicetify;
         SpicetifyStatus.Text = enabled != App.Settings.AutoInstallSpicetify
             ? "Save to change automatic setup. Existing extensions stay installed."
             : App.Instance.Spicetify.Status;
+#endif
+    }
+
+    internal void SyncTiling()
+    {
+        AutoTileSwitch.IsChecked = App.Settings.AutoTile;
+        MasterSwitch.IsChecked = App.Settings.TileMaster;
     }
 
     internal void ShowBars() => BarsNav.IsChecked = true;
+
+    internal void ShowTelegram()
+    {
+        ShowBars();
+        TelegramConnection.IsExpanded = true;
+        Dispatcher.InvokeAsync(() => TelegramConnection.BringIntoView(), System.Windows.Threading.DispatcherPriority.Loaded);
+    }
 
     void Navigate(object sender, RoutedEventArgs e)
     {
@@ -58,8 +132,11 @@ public partial class SettingsWindow : Window
         ClockPage.Visibility = sender == ClockNav ? Visibility.Visible : Visibility.Collapsed;
         DockPage.Visibility = sender == DockNav ? Visibility.Visible : Visibility.Collapsed;
         ExplorerPage.Visibility = sender == ExplorerNav ? Visibility.Visible : Visibility.Collapsed;
+        ViewerPage.Visibility = sender == ViewerNav ? Visibility.Visible : Visibility.Collapsed;
+        TasksPage.Visibility = sender == TasksNav ? Visibility.Visible : Visibility.Collapsed;
         WindowsPage.Visibility = sender == WindowsNav ? Visibility.Visible : Visibility.Collapsed;
         GeneralPage.Visibility = sender == GeneralNav ? Visibility.Visible : Visibility.Collapsed;
+        if (sender is RadioButton nav && IsLoaded) nav.BringIntoView();
         PageScroll.ScrollToTop();
     }
 
@@ -70,8 +147,16 @@ public partial class SettingsWindow : Window
         OverviewHotkey.Text = _draft.OverviewHotkey;
         AppDrawerHotkey.Text = _draft.AppDrawerHotkey;
         WinKeyOpensDrawer.IsChecked = _draft.WinKeyOpensDrawer;
+        DockNumberKeys.IsChecked = _draft.DockNumberKeys;
+        ClipboardKey.IsChecked = _draft.ClipboardKey;
+        QuickSettingsKey.IsChecked = _draft.QuickSettingsKey;
+        TrayKey.IsChecked = _draft.TrayKey;
+        CodeActions.IsChecked = _draft.CodeActions;
+        ClipboardEnabled.IsChecked = _draft.ClipboardEnabled;
+        ClipboardMedia.IsChecked = _draft.ClipboardMedia;
         UseDeskShellTaskManager.IsChecked = _draft.UseDeskShellTaskManager;
         UseDeskShellFiles.IsChecked = _draft.UseDeskShellFiles;
+        UseDeskShellViewer.IsChecked = _draft.UseDeskShellViewer;
         UseDeskShellTerminal.IsChecked = _draft.UseDeskShellTerminal;
         OpenAllFoldersInDeskShell.IsChecked = _draft.OpenAllFoldersInDeskShell;
         FileSearch.IsChecked = _draft.FileSearch;
@@ -81,12 +166,19 @@ public partial class SettingsWindow : Window
         WorkflowHotkey.Text = _draft.WorkflowHotkey;
         RadialHotkey.Text = _draft.RadialHotkey;
         IslandAppsButton.IsChecked = _draft.Island.AppsButton;
+        TelegramNotifications.IsChecked = _draft.Island.TelegramNotifications;
+        TelegramPreviews.IsChecked = _draft.Island.TelegramPreviews;
+        TelegramCountAlerts.IsChecked = _draft.Island.TelegramCountAlerts;
         IslandDiscordMessages.IsChecked = _draft.Island.DiscordMessages;
+        IslandDiscordCalls.IsChecked = _draft.Island.ShowCalls;
         QuitHotkey.Text = _draft.QuitHotkey;
         GameModeOn.IsChecked = _draft.GameMode;
         GameModeDnd.IsChecked = _draft.GameModeDoNotDisturb;
         ShowIsland.IsChecked = _draft.ShowIsland;
-        UseNotch.IsChecked = _draft.UseNotch;
+        TopStyle.SelectionChanged += (_, _) => HideWindowsBanners.IsEnabled = SongPopups.IsEnabled = !PillChoice.IsSelected;
+        TopStyle.SelectedValue = _draft.IslandLook;
+        ShellMotionSwitch.IsChecked = _draft.ShellMotion;
+        SyncTiling();
         HideWindowsBanners.IsChecked = _draft.Notch.HideWindowsBanners;
         SongPopups.IsChecked = _draft.Notch.SongPopups;
         IslandOnAllMonitors.IsChecked = _draft.IslandOnAllMonitors;
@@ -95,7 +187,8 @@ public partial class SettingsWindow : Window
         ShowDock.IsChecked = _draft.ShowDock;
         DockOnAllMonitors.IsChecked = _draft.DockOnAllMonitors;
         DockHeight.Value = _draft.DockHeight;
-        DockVisibility.SelectedIndex = _draft.DockStyle.AutoHide ? 2 : _draft.DockStyle.HideWhenMaximised ? 1 : 0;
+        DockVisibility.SelectedIndex = _draft.DockStyle.Overlap ? 3 : _draft.DockStyle.AutoHide ? 2 : _draft.DockStyle.HideWhenMaximised ? 1 : 0;
+        LoadFloating(_draft.Floating);
         DockRevealZone.SelectedValue = _draft.DockStyle.RevealZone;
         if (DockRevealZone.SelectedIndex < 0) DockRevealZone.SelectedIndex = 0;
         DockTitles.IsChecked = _draft.DockStyle.WindowTitles;
@@ -104,11 +197,9 @@ public partial class SettingsWindow : Window
         SeparateSystem.IsChecked = _draft.DockStyle.SeparateSystem;
         ClockDate.IsChecked = _draft.DockStyle.ShowDate;
         ClockSeconds.IsChecked = _draft.DockStyle.ClockSeconds;
-        ExplorerSidebar.IsChecked = _draft.ExplorerStyle.Sidebar;
-        ExplorerCommands.IsChecked = _draft.ExplorerStyle.CommandBar;
-        ExplorerStatus.IsChecked = _draft.ExplorerStyle.StatusBar;
-        ExplorerRowHeight.Value = _draft.ExplorerStyle.RowHeight;
-        ExplorerTileWidth.Value = _draft.ExplorerStyle.TileWidth;
+        LoadExplorer(_draft.ExplorerStyle);
+        LoadViewer(_draft.ViewerStyle);
+        LoadTasks(_draft.TaskManagerStyle);
         WeatherCity.Text = _draft.WeatherCity;
         UpdateRepo.Text = _draft.UpdateRepo;
         ShowInstallState();
@@ -505,11 +596,15 @@ public partial class SettingsWindow : Window
         draft.DockStyle = new DockLayout(ShowSystem: DockSystem.IsChecked == true, SeparateSystem: SeparateSystem.IsChecked == true,
             WindowTitles: DockTitles.IsChecked == true, ShowDate: ClockDate.IsChecked == true, ClockSeconds: ClockSeconds.IsChecked == true,
             HideWhenMaximised: DockVisibility.SelectedIndex == 1, AutoHide: DockVisibility.SelectedIndex == 2,
-            RevealZone: DockRevealZone.SelectedValue as string ?? "edge");
+            RevealZone: DockRevealZone.SelectedValue as string ?? "edge", Overlap: DockVisibility.SelectedIndex == 3);
+        draft.Floating = _floating;
         draft.DockControls = SaveOrder(SystemOrder, draft.DockControls, SystemChoices);
         draft.Wallpaper = ReadWallpaperSettings();
-        draft.ExplorerStyle = new ExplorerLayout(ExplorerSidebar.IsChecked == true, ExplorerCommands.IsChecked == true,
-            ExplorerStatus.IsChecked == true, (int)ExplorerRowHeight.Value, (int)ExplorerTileWidth.Value);
+        draft.UseDeskShellViewer = UseDeskShellViewer.IsChecked == true;
+        draft.ExplorerStyle = _explorer with { Sidebar = ExplorerSidebar.IsChecked == true, CommandBar = ExplorerCommands.IsChecked == true,
+            StatusBar = ExplorerStatus.IsChecked == true, RowHeight = (int)ExplorerRowHeight.Value, TileWidth = (int)ExplorerTileWidth.Value };
+        draft.ViewerStyle = _viewer;
+        draft.TaskManagerStyle = _tasks;
     }
 
     void Save_Click(object sender, RoutedEventArgs e)
@@ -520,6 +615,13 @@ public partial class SettingsWindow : Window
         _draft.OverviewHotkey = OverviewHotkey.Text.Trim();
         _draft.AppDrawerHotkey = AppDrawerHotkey.Text.Trim();
         _draft.WinKeyOpensDrawer = WinKeyOpensDrawer.IsChecked == true;
+        _draft.DockNumberKeys = DockNumberKeys.IsChecked == true;
+        _draft.ClipboardKey = ClipboardKey.IsChecked == true;
+        _draft.QuickSettingsKey = QuickSettingsKey.IsChecked == true;
+        _draft.TrayKey = TrayKey.IsChecked == true;
+        _draft.CodeActions = CodeActions.IsChecked == true;
+        _draft.ClipboardEnabled = ClipboardEnabled.IsChecked == true;
+        _draft.ClipboardMedia = ClipboardMedia.IsChecked == true;
         _draft.UseDeskShellTaskManager = UseDeskShellTaskManager.IsChecked == true;
         _draft.UseDeskShellFiles = UseDeskShellFiles.IsChecked == true;
         _draft.UseDeskShellTerminal = UseDeskShellTerminal.IsChecked == true;
@@ -531,17 +633,26 @@ public partial class SettingsWindow : Window
         _draft.WorkflowHotkey = WorkflowHotkey.Text.Trim();
         _draft.RadialHotkey = RadialHotkey.Text.Trim();
         _draft.Island.AppsButton = IslandAppsButton.IsChecked == true;
+        _draft.Island.TelegramNotifications = TelegramNotifications.IsChecked == true;
+        _draft.Island.TelegramPreviews = TelegramPreviews.IsChecked == true;
+        _draft.Island.TelegramCountAlerts = TelegramCountAlerts.IsChecked == true;
         _draft.Island.DiscordMessages = IslandDiscordMessages.IsChecked == true;
+        _draft.Island.ShowCalls = IslandDiscordCalls.IsChecked == true;
         _draft.QuitHotkey = QuitHotkey.Text.Trim();
         _draft.StartWithWindows = StartWithWindows.IsChecked == true;
         _draft.GameMode = GameModeOn.IsChecked == true;
         _draft.GameModeDoNotDisturb = GameModeDnd.IsChecked == true;
         _draft.ShowIsland = ShowIsland.IsChecked == true;
-        _draft.IslandLook = UseNotch.IsChecked == true ? "notch" : "pill";
+        _draft.ShellMotion = ShellMotionSwitch.IsChecked == true;
+        _draft.AutoTile = AutoTileSwitch.IsChecked == true;
+        _draft.TileMaster = MasterSwitch.IsChecked == true;
+        _draft.IslandLook = TopStyle.SelectedValue as string ?? "notch";
         _draft.IslandOnAllMonitors = IslandOnAllMonitors.IsChecked == true;
         _draft.IslandReserveSpace = IslandReserveSpace.IsChecked == true;
         _draft.ShowWindowsTaskbar = ShowWindowsTaskbar.IsChecked == true;
         ReadLayouts(_draft);
+        if (_draft.Floating.Enabled && !FloatingLayout.Names.Keys.Any(_draft.Floating.Shows))
+            problems.Add("choose at least one floating island");
         if (_draft.Wallpaper is { Enabled: true } sync)
         {
             if (sync.UseProfiles && (sync.LightProfile == "" || sync.DarkProfile == ""))
@@ -590,6 +701,7 @@ public partial class SettingsWindow : Window
         updated.KnownTiles = live.KnownTiles;
         updated.PinnedApps = live.PinnedApps;
         updated.DockPins = DockOrder.Keys.Cast<DockPinItem>().Select(item => item.Pin).ToList();
+        updated.Floating = updated.Floating with { Order = live.Floating.Order };
         updated.RecentApps = live.RecentApps;
         updated.IslandPage = live.IslandPage;
         updated.Notch = runtime.Notch;
@@ -648,7 +760,11 @@ public partial class SettingsWindow : Window
         _draft.IslandOnAllMonitors = live.IslandOnAllMonitors;
         _draft.IslandReserveSpace = live.IslandReserveSpace;
         IslandAppsButton.IsChecked = live.Island.AppsButton;
+        TelegramNotifications.IsChecked = live.Island.TelegramNotifications;
+        TelegramPreviews.IsChecked = live.Island.TelegramPreviews;
+        TelegramCountAlerts.IsChecked = live.Island.TelegramCountAlerts;
         IslandDiscordMessages.IsChecked = live.Island.DiscordMessages;
+        IslandDiscordCalls.IsChecked = live.Island.ShowCalls;
         IslandOnAllMonitors.IsChecked = live.IslandOnAllMonitors;
         IslandReserveSpace.IsChecked = live.IslandReserveSpace;
         BuildIslandOrder();

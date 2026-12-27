@@ -42,12 +42,12 @@ static class NotchShape
         }
     }
     /// <summary>The filled shape. <paramref name="width"/> is the body without its two flares.</summary>
-    public static Geometry Fill(double left, double width, double height, double ear, double radius)
+    public static Geometry Fill(double left, double width, double height, double ear, double radius, bool closeTop = true)
     {
         var g = new StreamGeometry();
         using (var c = g.Open())
         {
-            c.BeginFigure(new Point(left, 0), true, true);
+            c.BeginFigure(new Point(left, 0), true, closeTop);
             Trace(c, left, width, height, ear, radius);
         }
         g.Freeze();
@@ -73,10 +73,20 @@ static class NotchShape
         var r = left + ear + width;   // its right side
         radius = Math.Min(radius, Math.Min(width, height) / 2);
         var e = Math.Min(ear, height / 2);
+        TraceLeft(c, l, height, e, radius);
+        c.LineTo(new Point(r - radius, height), true, true);
+        TraceRight(c, r, height, e, ear, radius);
+    }
+
+    internal static void TraceLeft(StreamGeometryContext c, double l, double height, double e, double radius)
+    {
         c.QuadraticBezierTo(new Point(l, 0), new Point(l, e), true, true);
         c.LineTo(new Point(l, height - radius), true, true);
         c.ArcTo(new Point(l + radius, height), new Size(radius, radius), 0, false, SweepDirection.Counterclockwise, true, true);
-        c.LineTo(new Point(r - radius, height), true, true);
+    }
+
+    internal static void TraceRight(StreamGeometryContext c, double r, double height, double e, double ear, double radius)
+    {
         c.ArcTo(new Point(r, height - radius), new Size(radius, radius), 0, false, SweepDirection.Counterclockwise, true, true);
         c.LineTo(new Point(r, e), true, true);
         c.QuadraticBezierTo(new Point(r, 0), new Point(r + ear, 0), true, true);
@@ -124,6 +134,7 @@ sealed class Ring : FrameworkElement
             }
         }
 
+        if (TextSize <= 0) return;
         var text = new FormattedText($"{Math.Round(Value)}%", System.Globalization.CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
             new Typeface(new FontFamily("Segoe UI Variable Text, Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal),
             TextSize, ThemeManager.Brushes.Text, VisualTreeHelper.GetDpi(this).PixelsPerDip);

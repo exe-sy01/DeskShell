@@ -141,13 +141,11 @@ public sealed class ScreenshotTile : ToggleTile
 
     public override void OnOpened() => Show(false, "Snip an area");
 
-    protected override async void OnToggled(bool on)
+    protected override void OnToggled(bool on)
     {
         Button.IsChecked = false;
         CloseShell();
-        await Task.Delay(250); // let the shell fade before the snip freezes the screen
-        try { Process.Start(new ProcessStartInfo("ms-screenclip:") { UseShellExecute = true }); }
-        catch (Exception ex) { Log.Error("Could not start the snipping tool", ex); }
+        App.Instance.Snip();
     }
 }
 

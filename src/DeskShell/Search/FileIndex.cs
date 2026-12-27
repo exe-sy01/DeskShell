@@ -24,7 +24,7 @@ public static class FileIndex
     static CancellationTokenSource? _stop;
 
     public static string Folder { get; set; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskShell", "search");
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Settings.ProfileDirectory, "search");
 
     public static bool Running { get; private set; }
 

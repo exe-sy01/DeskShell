@@ -489,6 +489,11 @@ public partial class SearchWindow : Window
     void Open(List<SearchRow> rows)
     {
         if (rows.Count == 0) return;
+        if (rows.Count > 1 && Viewer.ViewerHost.TryOpenDefault(rows.Select(r => r.Path).ToArray()))
+        {
+            HideWindow();
+            return;
+        }
         foreach (var row in rows.Take(20))
         {
             if (row.IsFolder && UseDeskShellFiles) FilesHost.App?.ShowFolder(row.Path, null);
@@ -574,6 +579,9 @@ public partial class SearchWindow : Window
             {
                 switch (verb.ToLowerInvariant())
                 {
+                    case "open" when Viewer.ViewerHost.TryOpenDefault(inFolder.Select(r => r.Path).ToArray()):
+                        HideWindow();
+                        return true;
                     case "open" or "explore" or "opennewwindow" when inFolder.Count == 1 && inFolder[0].IsFolder && UseDeskShellFiles:
                         Open(inFolder);
                         return true;

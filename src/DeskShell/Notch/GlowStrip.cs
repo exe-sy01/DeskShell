@@ -10,7 +10,7 @@ namespace DeskShell.Notch;
 
 /// <summary>Shared by the live notch and its preview. Only opacity or a brush transform moves.
 /// WPF advances the animation clock without a per-frame dispatcher callback or geometry rebuild.</summary>
-internal sealed class GlowStrip : Canvas
+internal sealed partial class GlowStrip : Canvas
 {
     static readonly (double Width, double Opacity)[] Strokes = [(11, 0.08), (5, 0.19), (1.6, 0.94)];
     readonly Rectangle _light = new();
@@ -127,12 +127,13 @@ internal sealed class GlowStrip : Canvas
                 break;
             default:
                 // The halo is static for both pulses. Cache the small strip, never the clock or its contents.
-                CacheMode = new BitmapCache();
+                if (_barWidth == 0) CacheMode = new BitmapCache();
                 DoubleAnimationBase pulse = effect == "heartbeat" ? Heartbeat() : Motion(0.25, 1, 2.4, reverse: true);
                 ApplyAnimationClock(OpacityProperty, Loop(pulse));
                 break;
         }
         _light.Fill = brush;
+        if (_barWidth > 0) InvalidateVisual();
     }
 
     AnimationClock Loop(DoubleAnimationBase motion)

@@ -5,3 +5,6 @@ dist/
 .vs/
 release/
 .claude/
+rust/
+design/
+docs/

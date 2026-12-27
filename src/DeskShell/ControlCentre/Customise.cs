@@ -180,7 +180,7 @@ internal sealed partial class ControlCentre
 
     static Border HomeEditor(NotchStyle notch)
     {
-        string[] options = [.. NotchStyle.DefaultCards, .. Titles, "Empty", "Open file or app…"];
+        string[] options = [.. NotchStyle.DefaultCards, "Planner", "Quick settings", .. Titles, "Empty", "Open file or app…"];
         string[] spans = ["1 × 1", "2 × 1", "3 × 1", "1 × 2", "2 × 2", "3 × 2"];
         if (notch.HomeCards is not { Length: 6 }) notch.HomeCards = [.. NotchStyle.DefaultCards];
         if (notch.HomeSpans is not { Length: 6 }) notch.HomeSpans = new int[6];

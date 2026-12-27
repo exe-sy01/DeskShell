@@ -12,15 +12,16 @@ internal sealed class StatsService : IDisposable
     readonly bool _withGpu;
 
     /// <param name="withGpu">GPU counters cost a little more to read; the notch only needs CPU, memory and disk.</param>
-    public StatsService(bool withGpu = true)
+    public StatsService(bool withGpu = true, bool withDisk = true)
     {
         _withGpu = withGpu;
         SampleCpu();
+        if (!withGpu && !withDisk) return;
         try
         {
             if (PdhOpenQuery(null, IntPtr.Zero, out _query) == 0)
             {
-                if (PdhAddEnglishCounter(_query, @"\PhysicalDisk(_Total)\% Idle Time", IntPtr.Zero, out _diskIdle) != 0) _diskIdle = IntPtr.Zero;
+                if (withDisk && PdhAddEnglishCounter(_query, @"\PhysicalDisk(_Total)\% Idle Time", IntPtr.Zero, out _diskIdle) != 0) _diskIdle = IntPtr.Zero;
                 if (!withGpu || PdhAddEnglishCounter(_query, @"\GPU Engine(*engtype_3D)\Utilization Percentage", IntPtr.Zero, out _gpuCounter) != 0)
                     _gpuCounter = IntPtr.Zero;
                 PdhCollectQueryData(_query);

@@ -94,6 +94,14 @@
                                 <Path Fill="#1A2440" Data="M0,121 Q49,126 95,150 T182,160 Q227,153 296,123 V184 H0Z"/>
                             </Canvas>
                         </Viewbox>
+                        <Border Background="{DynamicResource IslandBrush}" VerticalAlignment="Top" Padding="10,3"
+                                Visibility="{Binding IsChecked, ElementName=ShellBarChoice, Converter={StaticResource VisibleIf}}">
+                            <Grid>
+                                <TextBlock Text="Apps    ‹   ›" Foreground="{DynamicResource AccentBrush}" FontSize="11"/>
+                                <TextBlock Text="10:24" HorizontalAlignment="Center" Foreground="{DynamicResource TextBrush}" FontSize="11"/>
+                                <TextBlock Text="&#xE767;    &#xE713;" HorizontalAlignment="Right" FontFamily="{StaticResource IconFont}" Foreground="{DynamicResource TextBrush}"/>
+                            </Grid>
+                        </Border>
                         <Border Background="{DynamicResource IslandBrush}" HorizontalAlignment="Center" VerticalAlignment="Top" Padding="17,2,17,4"
                                 CornerRadius="0,0,9,9" Visibility="{Binding IsChecked, ElementName=Notch, Converter={StaticResource VisibleIf}}">
                             <TextBlock Text="10:24" Foreground="{DynamicResource TextBrush}" FontSize="11" FontWeight="SemiBold"/>
@@ -146,7 +154,8 @@
                 <Grid Margin="0,0,8,0">
                     <StackPanel x:Name="LayoutPage">
                         <TextBlock Style="{StaticResource Section}" Text="Top of the screen"/>
-                        <UniformGrid Columns="3" Margin="0,0,-6,0">
+                        <UniformGrid Columns="4" Margin="0,0,-6,0">
+                            <RadioButton x:Name="ShellBarChoice" Style="{StaticResource Choice}" Content="Shell" Checked="LayoutChanged"/>
                             <RadioButton x:Name="Notch" Style="{StaticResource Choice}" Content="Clock notch" Checked="LayoutChanged"/>
                             <RadioButton x:Name="Pill" Style="{StaticResource Choice}" Content="Classic island" Checked="LayoutChanged"/>
                             <RadioButton x:Name="NoTop" Style="{StaticResource Choice}" Content="Off" Checked="LayoutChanged"/>

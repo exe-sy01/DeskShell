@@ -93,7 +93,7 @@ sealed class TrayPage(NotchContext c) : NotchPage(c)
         return Descriptions[path] = name;
     }
 
-    Button Tile(NotifyIcon icon)
+    UIElement Tile(NotifyIcon icon)
     {
         var (name, detail) = Words(icon);
         var picture = new Image { Source = icon.Icon, Width = 24, Height = 24, VerticalAlignment = VerticalAlignment.Center };
@@ -147,6 +147,37 @@ sealed class TrayPage(NotchContext c) : NotchPage(c)
             else Context.Collapse();
             icon.IconMouseUp(e.ChangedButton, MouseHelper.GetCursorPositionParam(), (int)Native.GetDoubleClickTime());
         };
-        return button;
+        // Keep the exit button outside the tray mouse handlers so it can't also activate the app.
+        WindowManagement.WmNative.GetWindowThreadProcessId(icon.HWnd, out var pid);
+        if (pid == 0 || pid == Environment.ProcessId || !CanClose(icon.Path)) return button;
+        words.Margin = new(12,0,30,0);
+        var exit = UI.Round("\uE711", 25, () => RequestExit(icon, pid, name), $"Request exit for {name}");
+        exit.HorizontalAlignment = HorizontalAlignment.Right;
+        exit.Margin = new(0,0,18,9);
+        return new Grid { Children = { button, exit } };
+    }
+
+    internal static bool CanClose(string? path) => !string.IsNullOrEmpty(path) && Path.IsPathFullyQualified(path)
+        && !path.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.Windows) + "\\", StringComparison.OrdinalIgnoreCase)
+        && !Path.GetFileName(path).Equals("DeskShell.exe", StringComparison.OrdinalIgnoreCase);
+
+    async void RequestExit(NotifyIcon icon, uint expected, string name)
+    {
+        if (App.SensitiveHidden) return;
+        Context.Activate();
+        if (MessageBox.Show($"Ask {name} to exit? Its main window may close. Some apps stay in the tray until you choose Quit in their menu.",
+            "Background apps", MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
+        try
+        {
+            WindowManagement.WmNative.GetWindowThreadProcessId(icon.HWnd, out var pid);
+            if (pid != expected || !CanClose(icon.Path)) return;
+            using var process = Process.GetProcessById((int)pid);
+            if (process.MainModule?.FileName.Equals(icon.Path, StringComparison.OrdinalIgnoreCase) != true) return;
+            if (process.CloseMainWindow()) await Task.Delay(1000);
+            if (process.HasExited) { Refresh(); return; }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or ArgumentException)
+        { /* Protected, already gone, or no main window. Never force termination. */ }
+        _count.Text = "Still running? Right-click its icon and choose Quit or Exit.";
     }
 }

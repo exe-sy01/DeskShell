@@ -131,9 +131,9 @@ public sealed class ClipboardTile : PanelTile
         stack.Children.Add(_empty);
         stack.Children.Add(_list);
         Body = Scroll(stack);
-        void Refresh(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e) { if (IsVisible) Build(); }
-        Loaded += (_, _) => c.Clipboard.Items.CollectionChanged += Refresh;
-        Unloaded += (_, _) => c.Clipboard.Items.CollectionChanged -= Refresh;
+        void Refresh() { if (IsVisible) Build(); }
+        Loaded += (_, _) => c.Clipboard.Store.Changed += Refresh;
+        Unloaded += (_, _) => c.Clipboard.Store.Changed -= Refresh;
     }
 
     public override string Id => "clipboard";
@@ -145,16 +145,13 @@ public sealed class ClipboardTile : PanelTile
     void Build()
     {
         _list.Children.Clear();
-        _empty.Visibility = Context.Clipboard.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        foreach (var text in Context.Clipboard.Items.ToList())
+        _empty.Visibility = Context.Clipboard.Store.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var clip in Context.Clipboard.Store.Search("", null))
         {
-            var preview = text.ReplaceLineEndings(" ").Trim();
-            if (preview.Length > 200) preview = preview[..200];
-            var row = new Button { Style = Res<Style>("ListRow"), Content = Text(preview, 12.5), ToolTip = text.Length > 600 ? text[..600] + "…" : text };
+            var row = new Button { Style = Res<Style>("ListRow"), Content = Text(clip.Label, 12.5), ToolTip = clip.Label };
             row.Click += (_, _) =>
             {
-                Context.Clipboard.Restore(text);
-                HeaderText.Text = "Copied";
+                HeaderText.Text = Context.Clipboard.Restore(clip) ? "Copied" : "Clipboard busy";
                 Dispatcher.InvokeAsync(async () => { await Task.Delay(1200); HeaderText.Text = "Clipboard"; });
             };
             _list.Children.Add(row);
@@ -250,7 +247,8 @@ public sealed class NotificationsTile : PanelTile
             row.Click += (_, _) =>
             {
                 CloseShell();
-                ShellHelper.ShowNotificationCenter();
+                if (TelegramDesktop.IsTelegram(n.AppId)) TelegramDesktop.Open();
+                else ShellHelper.ShowNotificationCenter();
             };
             _list.Children.Add(row);
         }

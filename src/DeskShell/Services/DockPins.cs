@@ -15,7 +15,12 @@ namespace DeskShell.Services;
 /// <summary>One pinned item as the dock shows it: icon, name, and whether it's running.</summary>
 public sealed class DockPinItem : INotifyPropertyChanged
 {
-    bool _running, _active;
+    bool _running, _active, _attention;
+    public bool Attention
+    {
+        get => _attention;
+        internal set { if (_attention != value) { _attention = value; Raise(nameof(Attention)); } }
+    }
 
     public DockPinItem(DockPin pin, ImageSource? icon)
     {
@@ -114,6 +119,7 @@ public static class DockPins
             item.Windows = windows.Where(w => Matches(item.Pin, w)).ToList();
             item.IsRunning = item.Windows.Count > 0;
             item.IsActive = item.Windows.Any(w => w.State == ApplicationWindow.WindowState.Active);
+            item.Attention = item.Windows.Any(w => w.State == ApplicationWindow.WindowState.Flashing);
         }
 
         // If a window newly turns out to belong to a pin (e.g. its app id arrived late), docks re-filter.
@@ -180,7 +186,7 @@ public static class DockPins
     static readonly Dictionary<string, string?> ResolvedPaths = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>"{known-folder-guid}\rest\app.exe" or a plain path → full path; null for other app ids.</summary>
-    static string? ResolveAppPath(string target)
+    internal static string? ResolveAppPath(string target)
     {
         if (ResolvedPaths.TryGetValue(target, out var cached)) return cached;
         string? result = null;
@@ -319,6 +325,16 @@ public static class DockPins
         // Next window after the active one, or the first.
         var next = windows[(active + 1) % windows.Count];
         WindowManagement.WmNative.Activate(next.Handle);
+    }
+
+    internal static void NewWindow(ApplicationWindow window)
+    {
+        if (!string.IsNullOrEmpty(window.AppUserModelID) && _apps?.Find(window.AppUserModelID) is { } app)
+            AppIndex.Launch(app.Target);
+        else if (PackagedAppFor(window.WinFileName) is { } packaged)
+            AppIndex.Launch(packaged.Target);
+        else if (window.WinFileName is { Length: > 0 } path && File.Exists(path))
+            ToolsMenu.Run(path);
     }
 
     public static void Launch(DockPin pin)

@@ -139,8 +139,11 @@ public static class FileOps
 
     // ---------- opening ----------
 
-    /// <summary>Opens a file with its app (or runs it); false if Windows couldn't.</summary>
-    public static bool Open(string path, string? verb = null, bool admin = false)
+    public static bool Open(string path, string? verb = null, bool admin = false) =>
+        (!admin && verb == null && Viewer.ViewerHost.TryOpenDefault([path])) || OpenWithWindows(path, verb, admin);
+
+    /// <summary>Bypass DeskShell's media preference, including when Viewer cannot decode a file.</summary>
+    internal static bool OpenWithWindows(string path, string? verb = null, bool admin = false)
     {
         try
         {

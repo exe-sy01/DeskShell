@@ -88,6 +88,7 @@ public static class ShellMenu
             }
             var verb = Verb(menu.Menu, chosen - 1);
             if (verb != null && ownVerb(verb)) return;
+            if (string.Equals(verb, "open", StringComparison.OrdinalIgnoreCase) && Viewer.ViewerHost.TryOpenDefault(items)) return;
             Invoke(menu.Menu, hwnd, folder, new IntPtr(chosen - 1), IntPtr.Zero, screen);
         }
         catch (Exception ex)

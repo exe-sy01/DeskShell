@@ -34,7 +34,7 @@ public sealed class FilesPreferences
 /// <summary>Loads and saves the preferences; hidden-file and extension settings start from Explorer's.</summary>
 public static class FileView
 {
-    static readonly string FilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "DeskShell", "files.json");
+    static readonly string FilePath = Path.Combine(Settings.Folder, "files.json");
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
     public static FilesPreferences Prefs { get; private set; } = new();
@@ -132,10 +132,11 @@ public static class FileView
     }
 
     /// <summary>Pictures and videos open as tiles unless you've picked otherwise for that folder.</summary>
-    public static bool TilesFor(string folder)
+    public static bool TilesFor(string folder, string? defaultView = null)
     {
         if (Prefs.TileFolders.Contains(folder, StringComparer.OrdinalIgnoreCase)) return true;
         if (Prefs.DetailFolders.Contains(folder, StringComparer.OrdinalIgnoreCase)) return false;
+        if (defaultView is "tiles" or "details") return defaultView == "tiles";
         bool Under(string root) => !string.IsNullOrEmpty(root) && folder.StartsWith(root, StringComparison.OrdinalIgnoreCase);
         if (Under(Pictures) || Under(Videos)) return true;
         return Prefs.View == "tiles";

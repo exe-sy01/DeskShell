@@ -32,7 +32,9 @@ internal sealed class AltTabHook : IDisposable
     uint _threadId;
     HookProc? _proc;
     IntPtr _hook;
-    bool _alt, _shift, _active;
+    bool _alt, _shift;
+    volatile bool _active;
+    readonly HashSet<int> _handled = [];
     bool _winDown, _winAlone;
     long _winLast;
 
@@ -45,6 +47,13 @@ internal sealed class AltTabHook : IDisposable
     bool _escCaught;
     /// <summary>Win+E raises <see cref="ExplorerKey"/> instead of opening Windows' File Explorer.</summary>
     public volatile bool CatchExplorerKey;
+    public volatile bool CatchDockKeys;
+    public volatile bool CatchClipboard;
+    public volatile bool CatchQuick, CatchTray;
+    // Non-activating previews cannot receive a normal WPF KeyDown. Only intercept
+    // Escape during a drag, and dispatch cancellation back to the owning UI.
+    internal static volatile Action? CancelDrag;
+    public event Action? ClipboardKey;
     bool _eCaught;
     long _heartbeat = Environment.TickCount64;
 
@@ -55,6 +64,8 @@ internal sealed class AltTabHook : IDisposable
     public event Action? WinTapped;
     public event Action? TaskManagerKey;
     public event Action? ExplorerKey;
+    public event Action<int, bool>? DockKey;
+    public event Action<int>? SwitcherKey;
 
     public AltTabHook(Dispatcher ui)
     {
@@ -115,6 +126,31 @@ internal sealed class AltTabHook : IDisposable
         var up = msg is WM_KEYUP or WM_SYSKEYUP;
 
         if (vk is VK_LWIN or VK_RWIN) return HandleWinKey(vk, down, up);
+        if (up && _handled.Remove(vk)) return true;
+        if (down && vk == VK_ESCAPE && !_active && !_shift && !_alt && CancelDrag is { } cancel &&
+            Environment.TickCount64 - Interlocked.Read(ref _heartbeat) < 2000)
+        {
+            _handled.Add(vk);
+            _ui.BeginInvoke(cancel, DispatcherPriority.Input);
+            return true;
+        }
+        if (down && _handled.Contains(vk) && (!_active || vk == 0x2E || vk is >= '1' and <= '9')) return true;
+        if (down && ((CatchDockKeys && vk is >= '1' and <= '9') || !_shift &&
+            (CatchClipboard && vk == 'V' || CatchQuick && vk == 'A' || CatchTray && vk == 'B'))
+            && !Suspended && !_alt
+            && ((GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000) != 0
+            && (GetAsyncKeyState(VK_CONTROL) & 0x8000) == 0 && Environment.TickCount64 - Interlocked.Read(ref _heartbeat) < 2000)
+        {
+            _winAlone = false;
+            _handled.Add(vk);
+            var launch = _shift;
+            keybd_event(HelperKey, 0, 0, UIntPtr.Zero);
+            keybd_event(HelperKey, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+            if (vk == 'V') _ui.BeginInvoke(() => ClipboardKey?.Invoke());
+            else if (vk is 'A' or 'B') _ui.BeginInvoke(() => App.Instance.ToggleNotchTab(vk == 'A' ? "quick" : "tray"));
+            else _ui.BeginInvoke(() => DockKey?.Invoke(vk - '1', launch));
+            return true;
+        }
 
         // Win+E. Left to Windows during games and if DeskShell's UI isn't responding.
         if (vk == 0x45 /* E */)
@@ -207,6 +243,19 @@ internal sealed class AltTabHook : IDisposable
 
         if (_active && down)
         {
+            if (Suspended || !Enabled || Environment.TickCount64 - Interlocked.Read(ref _heartbeat) >= 2000)
+            {
+                _active = false;
+                _ui.BeginInvoke(() => Cancelled?.Invoke());
+                return false;
+            }
+            if (vk is >= 'A' and <= 'Z' or >= '1' and <= '9' or 0x20 or 0x08 or 0x2E or 0x0D
+                && (GetAsyncKeyState(VK_CONTROL) & 0x8000) == 0)
+            {
+                _handled.Add(vk);
+                _ui.BeginInvoke(() => SwitcherKey?.Invoke(vk));
+                return true;
+            }
             switch (vk)
             {
                 case VK_ESCAPE:
@@ -287,9 +336,12 @@ internal sealed class AltTabHook : IDisposable
 /// <summary>The Alt-Tab switcher: previews of your windows, most recently used first.</summary>
 internal sealed class AltTabWindow : ThumbnailWindow
 {
-    const int PerRow = 6;
-    readonly WrapPanel _panel = new() { MaxWidth = PerRow * 252 };
-    int _selected;
+    readonly WrapPanel _panel = new();
+    readonly TextBlock _hint = new() { Margin = new Thickness(8, 2, 8, 10), FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis };
+    List<ApplicationWindow> _all = [], _matches = [];
+    int _selected, _offset, _capacity;
+    string _query = "";
+    System.Windows.Point _pointer;
 
     public event Action<IntPtr>? Picked;
 
@@ -298,7 +350,8 @@ internal sealed class AltTabWindow : ThumbnailWindow
         SizeToContent = SizeToContent.WidthAndHeight;
         ShowActivated = false;
         SetResourceReference(BackgroundProperty, "CardBrush");
-        Content = new Border { Padding = new Thickness(14), Child = _panel };
+        _hint.SetResourceReference(TextBlock.ForegroundProperty, "TextDimBrush");
+        Content = new Border { Padding = new Thickness(14), Child = new StackPanel { Children = { _hint, _panel } } };
         SourceInitialized += (_, _) =>
         {
             AddExStyle(Hwnd, WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
@@ -311,21 +364,83 @@ internal sealed class AltTabWindow : ThumbnailWindow
 
     public void Open(List<ApplicationWindow> windows, int selected)
     {
-        ClearCards();
-        _panel.Children.Clear();
-        foreach (var w in windows)
-        {
-            var card = MakeCard(w, 240, 170, closeButton: false);
-            card.Root.Margin = new Thickness(6);
-            _panel.Children.Add(card.Root);
-        }
-        _selected = Math.Clamp(selected, 0, windows.Count - 1);
-        Highlight(Cards[_selected]);
+        var screen = ZoneManager.ScreenAtCursor();
+        var scale = ScaleFor(screen.HMonitor);
+        int columns = Math.Clamp((int)((screen.WorkingArea.Width / scale - 36) / 252), 1, 6);
+        _capacity = columns * Math.Max(1, (int)((screen.WorkingArea.Height / scale - 72) / 182));
+        _panel.MaxWidth = columns * 252;
+        _hint.MaxWidth = Math.Min(_panel.MaxWidth - 16, 540);
+        _all = windows.ToList();
+        _query = "";
+        _matches = windows.ToList();
+        _selected = selected;
         IsOpen = true;
+        RenderCards();
         new WindowInteropHelper(this).EnsureHandle();
         Show();
         Center();
+        _pointer = PointToScreen(System.Windows.Input.Mouse.GetPosition(this));
+    }
+
+    internal static bool Matches(string query, string? title, string? app) =>
+        query.Split(' ', StringSplitOptions.RemoveEmptyEntries).All(part =>
+            (title?.Contains(part, StringComparison.CurrentCultureIgnoreCase) ?? false) ||
+            (app?.Contains(part, StringComparison.CurrentCultureIgnoreCase) ?? false));
+
+    void RenderCards()
+    {
+        if (IsVisible) _pointer = PointToScreen(System.Windows.Input.Mouse.GetPosition(this));
+        ClearCards();
+        _panel.Children.Clear();
+        _offset = _selected / _capacity * _capacity;
+        foreach (var w in _matches.Skip(_offset).Take(_capacity))
+        {
+            var card = MakeCard(w, 240, 170, closeButton: false, number: Cards.Count < 9 ? Cards.Count + 1 : null);
+            card.Root.Margin = new Thickness(6);
+            _panel.Children.Add(card.Root);
+        }
+        var range = _matches.Count > _capacity ? $"{_offset + 1}–{_offset + Cards.Count} of {_matches.Count}   ·   " : "";
+        _hint.Text = range + (_query.Length == 0 ? "Type to filter    ·    1–9 to switch    ·    Delete to close"
+            : $"{_query}    ·    {(_matches.Count == 0 ? "No matches" : $"{_matches.Count} found")}    ·    Backspace to edit");
+        Highlight(Cards.ElementAtOrDefault(_selected - _offset));
         Dispatcher.InvokeAsync(RegisterThumbnails, DispatcherPriority.Loaded);
+    }
+
+    public void Input(int key)
+    {
+        if (!IsOpen) return;
+        if (key is >= '1' and <= '9' or 0x0D)
+        {
+            int index = key == 0x0D ? _selected - _offset : key - '1';
+            if (Cards.ElementAtOrDefault(index) is { } card) OnPick(card);
+            return;
+        }
+        if (key == 0x2E)
+        {
+            if (_matches.ElementAtOrDefault(_selected) is { } w && IsWindow(w.Handle))
+            {
+                w.Close();
+                OnWindowClosed(w);
+            }
+            return;
+        }
+        if (key == 0x08) _query = _query.Length > 0 ? _query[..^1] : "";
+        else if (_query.Length < 48 && (key != 0x20 || _query.Length > 0)) _query += (char)key;
+        else return;
+        Filter(0);
+    }
+
+    void Filter(int index)
+    {
+        _matches = _all.Where(w => IsWindow(w.Handle) && Matches(_query, w.Title, w.WinFileDescription)).ToList();
+        _selected = Math.Clamp(index, 0, Math.Max(0, _matches.Count - 1));
+        RenderCards();
+    }
+
+    protected override void OnWindowClosed(ApplicationWindow window)
+    {
+        _all.Remove(window);
+        Filter(_selected);
     }
 
     void Center()
@@ -341,16 +456,20 @@ internal sealed class AltTabWindow : ThumbnailWindow
 
     public void Move(int direction)
     {
-        if (Cards.Count == 0) return;
-        _selected = (_selected + direction + Cards.Count) % Cards.Count;
-        Highlight(Cards[_selected]);
+        if (_matches.Count == 0) return;
+        _selected = (_selected + direction + _matches.Count) % _matches.Count;
+        if (_selected < _offset || _selected >= _offset + Cards.Count) RenderCards();
+        else Highlight(Cards[_selected - _offset]);
     }
 
-    public IntPtr Selected => Cards.ElementAtOrDefault(_selected)?.Window.Handle ?? IntPtr.Zero;
+    public IntPtr Selected => _matches.ElementAtOrDefault(_selected)?.Handle ?? IntPtr.Zero;
 
     public void CloseSwitcher()
     {
         IsOpen = false;
+        _all = [];
+        _matches = [];
+        _query = _hint.Text = "";
         ClearCards();
         _panel.Children.Clear();
         Hide();
@@ -358,7 +477,9 @@ internal sealed class AltTabWindow : ThumbnailWindow
 
     protected override void OnHover(Card card)
     {
-        _selected = Cards.IndexOf(card);
+        // Filtering recentres the panel. A stationary pointer must not steal the keyboard selection.
+        if (PointToScreen(System.Windows.Input.Mouse.GetPosition(this)) == _pointer) return;
+        _selected = _offset + Cards.IndexOf(card);
         Highlight(card);
     }
 
@@ -381,6 +502,9 @@ internal sealed class AltTabController : IDisposable
         _hook = new AltTabHook(Dispatcher.CurrentDispatcher) { Enabled = App.Settings.CustomAltTab };
         _hook.Opened += Open;
         _hook.Moved += d => _window.Move(d);
+        _hook.SwitcherKey += _window.Input;
+        _hook.DockKey += (index, launch) => App.Instance.ActivateDockSlot(index, launch);
+        _hook.ClipboardKey += App.Instance.ShowClipboard;
         _hook.Committed += Commit;
         _hook.Cancelled += () => _window.CloseSwitcher();
         _window.Picked += hwnd =>
@@ -414,6 +538,10 @@ internal sealed class AltTabController : IDisposable
 
     /// <summary>Whether Win+E raises <see cref="ExplorerKey"/>.</summary>
     public bool CatchExplorerKey { set => _hook.CatchExplorerKey = value; }
+    public bool CatchDockKeys { set => _hook.CatchDockKeys = value; }
+    public bool CatchClipboard { set => _hook.CatchClipboard = value; }
+    public bool CatchQuick { set => _hook.CatchQuick = value; }
+    public bool CatchTray { set => _hook.CatchTray = value; }
 
     public event Action? ExplorerKey;
 

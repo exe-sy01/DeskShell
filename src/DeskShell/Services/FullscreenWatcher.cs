@@ -15,6 +15,7 @@ public sealed class FullscreenWatcher : IDisposable
     readonly DispatcherTimer _timer;
     readonly uint _ownPid = (uint)Environment.ProcessId;
     HashSet<IntPtr> _covered = new();
+    internal List<System.Drawing.Rectangle> Frames { get; } = [];
     internal IReadOnlySet<IntPtr> MaximisedMonitors { get; private set; } = new HashSet<IntPtr>();
 
     // Maximisation affects the dock alone. Keep it out of game mode and the fullscreen event.
@@ -53,12 +54,14 @@ public sealed class FullscreenWatcher : IDisposable
         var maximised = new HashSet<IntPtr>();
         var decided = new HashSet<IntPtr>();
         var foreground = GetForegroundWindow();
+        Frames.Clear();
         var foregroundFullscreen = false;
         // EnumWindows walks top-level windows from the top of the z-order down; the first real
         // window on each monitor decides whether that monitor is covered.
         EnumWindows((hwnd, _) =>
         {
             if (Ignore(hwnd, out var rect, out var own, out var zoomed)) return true;
+            Frames.Add(rect.Bounds);
             var monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
             // A smaller window or dialog in front must not bring the dock back over a maximised app.
             if (zoomed) maximised.Add(monitor);

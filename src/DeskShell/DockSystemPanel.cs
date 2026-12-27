@@ -30,6 +30,7 @@ internal sealed class DockSystemPanel : StackPanel
     {
         Orientation = Orientation.Horizontal;
         _style = settings.DockStyle;
+        if (settings.Floating.Top) { _popup.Placement = PlacementMode.Bottom; _popup.VerticalOffset = 8; }
         _trayIcons = trayIcons;
         if (!_style.ShowSystem) return;
         foreach (var id in settings.DockControls.Distinct())

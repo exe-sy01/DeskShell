@@ -14,13 +14,25 @@
     <AssemblyName>DeskShell</AssemblyName>
     <RootNamespace>DeskShell</RootNamespace>
     <StartupObject>DeskShell.Program</StartupObject>
+    <StartupObject Condition="'$(RustBackend)' == 'true'">DeskShell.WpfRust</StartupObject>
+    <DefineConstants Condition="'$(RustBackend)' == 'true'">$(DefineConstants);WPF_RUST</DefineConstants>
     <Version>1.0.0</Version>
   </PropertyGroup>
+
+  <!-- ManagedShell loads WinForms for task tracking, including the notch preview. -->
+  <ItemGroup Condition="'$(RustBackend)' == 'true'">
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms" />
+  </ItemGroup>
 
   <ItemGroup>
     <None Include="../../spicetify/deskshell.js" Link="spicetify/deskshell.js" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../spicetify/Install.ps1" Link="spicetify/Install.ps1" CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="ManagedShell" Version="0.0.374" />
+    <PackageReference Include="Ical.Net" Version="5.2.4" />
+    <PackageReference Include="Magick.NET-Q8-x64" Version="15.1.2" GeneratePathProperty="true" />
+    <None Include="$(PkgMagick_NET-Q8-x64)/Notice.txt" Link="Magick.NET-Notice.txt" CopyToOutputDirectory="PreserveNewest" />
+    <PackageReference Include="TdLib" Version="1.8.72" />
+    <PackageReference Include="tdlib.native.win-x64" Version="1.8.72" />
     <PackageReference Include="QRCoder" Version="1.10.0" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.12" />
     <PackageReference Include="System.Management" Version="10.0.0" />

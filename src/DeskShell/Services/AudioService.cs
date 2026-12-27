@@ -47,6 +47,35 @@ internal static class AudioService
 
     static IMMDeviceEnumerator NewEnumerator() => (IMMDeviceEnumerator)new MMDeviceEnumeratorCom();
 
+    [ComImport, Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAudioMeterInformation
+    {
+        [PreserveSig] int GetPeakValue(out float value);
+    }
+
+    // All notch windows share the UI thread. Sample the output meter without capturing audio.
+    static IAudioMeterInformation? _meter;
+    static long _renew;
+    public static float? Peak()
+    {
+        try
+        {
+            if (Environment.TickCount64 >= _renew)
+            {
+                _renew = Environment.TickCount64 + 5000;
+                _meter = null;
+                var iid = typeof(IAudioMeterInformation).GUID;
+                if (NewEnumerator().GetDefaultAudioEndpoint(eRender, eMultimedia, out var device) == 0 && device != null &&
+                    device.Activate(ref iid, CLSCTX_ALL, IntPtr.Zero, out var value) == 0)
+                    _meter = value as IAudioMeterInformation;
+            }
+            if (_meter != null && _meter.GetPeakValue(out float peak) == 0 && float.IsFinite(peak))
+                return Math.Clamp(peak, 0, 1);
+        }
+        catch (COMException) { _meter = null; }
+        return null;
+    }
+
     static IAudioEndpointVolume? GetEndpoint()
     {
         try

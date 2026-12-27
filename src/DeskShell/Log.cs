@@ -9,7 +9,7 @@ internal static class Log
     /// <summary>Marks lines from the file explorer's process, which shares this log.</summary>
     public static string Prefix = "";
     static readonly string FilePath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskShell", "deskshell.log");
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Settings.ProfileDirectory, "deskshell.log");
 
     public static void Info(string message) => Write("INFO ", message);
 

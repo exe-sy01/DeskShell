@@ -12,7 +12,7 @@ internal sealed class NotchClockFace : Grid
     readonly TextBlock? _date;
     readonly string _format;
 
-    internal NotchClockFace(ClockFaceStyle face, bool seconds, FrameworkElement? activity, Pet pet)
+    internal NotchClockFace(ClockFaceStyle face, bool seconds, FrameworkElement? activity, Pet pet, bool inlineDate = false)
     {
         Width = face.Width;
         Height = face.Height;
@@ -31,11 +31,13 @@ internal sealed class NotchClockFace : Grid
         _time.FontWeight = face.Bold ? FontWeights.SemiBold : FontWeights.Normal;
         _time.SetResourceReference(TextBlock.ForegroundProperty, face.Accent ? "AccentBrush" : "TextBrush");
         Typography.SetNumeralAlignment(_time, FontNumeralAlignment.Tabular);
-        var alignment = face.Centred ? HorizontalAlignment.Center : HorizontalAlignment.Left;
+        var alignment = face.Centred || inlineDate ? HorizontalAlignment.Center : HorizontalAlignment.Left;
         // Give each line its own space. A long time with seconds and AM/PM must not shrink the date.
         var inset = Math.Min(15, face.Width / 10.0);
         var lines = new StackPanel
         {
+            Orientation = inlineDate ? Orientation.Horizontal : Orientation.Vertical,
+            HorizontalAlignment = inlineDate ? HorizontalAlignment.Center : HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(inset, 2, face.Centred ? inset : 5, 3)
         };
@@ -44,14 +46,17 @@ internal sealed class NotchClockFace : Grid
             Child = text, StretchDirection = StretchDirection.DownOnly,
             HorizontalAlignment = alignment, MaxHeight = maxHeight
         };
-        lines.Children.Add(Line(_time, face.Height - (face.Date ? 19 : 5)));
+        lines.Children.Add(Line(_time, face.Height - (face.Date && !inlineDate ? 19 : 5)));
         if (face.Date)
         {
             _date = new TextBlock { FontFamily = UI.Font, FontSize = 11 };
             _date.SetResourceReference(TextBlock.ForegroundProperty, "TextDimBrush");
-            lines.Children.Add(Line(_date, 14));
+            var date = Line(_date, 14);
+            if (inlineDate) date.Margin = new Thickness(10, 0, 0, 0);
+            lines.Children.Add(date);
         }
-        Children.Add(lines);
+        if (inlineDate) Children.Add(new Viewbox { Child = lines, StretchDirection = StretchDirection.DownOnly });
+        else Children.Add(lines);
 
         var extras = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         if (face.Activity && activity != null) extras.Children.Add(activity);
@@ -65,7 +70,7 @@ internal sealed class NotchClockFace : Grid
         };
         SetColumn(side, 1);
         Children.Add(side);
-        if (face.Centred)
+        if (face.Centred && !inlineDate)
         {
             // Centre on the whole notch, shifting left only when the pet or activity needs room.
             var shift = new TranslateTransform();

@@ -108,7 +108,16 @@ internal static class NotificationReader
         return ids;
     });
 
-    public static Task<List<ToastItem>> ReadAsync(int max = 20) => Task.Run(() =>
+    public static async Task<List<ToastItem>> ReadAsync(int max = 20, bool includeApi = true)
+    {
+        var items = await ReadWindowsAsync(max);
+        if (!TelegramApi.Connected) return items;
+        items.RemoveAll(t => TelegramDesktop.IsTelegram(t.AppId));
+        if (includeApi) items.AddRange(TelegramApi.Recent);
+        return items.OrderByDescending(t => t.Arrived).Take(max).ToList();
+    }
+
+    static Task<List<ToastItem>> ReadWindowsAsync(int max) => Task.Run(() =>
     {
         var items = new List<ToastItem>();
         // Discord's own notifications repeat what the AIChat plugin already shows, with profile pictures.
@@ -135,7 +144,8 @@ internal static class NotificationReader
                 var arrived = reader.IsDBNull(2) ? DateTime.MinValue : DateTime.FromFileTimeUtc(reader.GetInt64(2)).ToLocalTime();
                 var texts = ParseTexts(payload);
                 if (texts.Count == 0) continue;
-                items.Add(new ToastItem(appId, texts[0], string.Join(" ", texts.Skip(1)), arrived));
+                var item = new ToastItem(appId, texts[0], string.Join(" ", texts.Skip(1)), arrived);
+                if (TelegramDesktop.Filter(item, App.Settings.Island) is { } visible) items.Add(visible);
             }
         }
         catch (Exception ex)
@@ -251,7 +261,7 @@ internal static class NotificationWatcher
     static async Task CheckAsync()
     {
         // A few, since entries without text are skipped
-        var latest = (await NotificationReader.ReadAsync(5)).FirstOrDefault();
+        var latest = (await NotificationReader.ReadAsync(5, includeApi: false)).FirstOrDefault();
         // The first look only learns what's already there (even if that's nothing), so it announces nothing.
         var first = !_primed;
         _primed = true;

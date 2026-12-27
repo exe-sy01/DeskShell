@@ -219,17 +219,17 @@
             <Grid Height="{DynamicResource DetailsHeight}" Background="Transparent">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="{x:Static f:FilesWindow.ModifiedWidth}" />
-                    <ColumnDefinition Width="{x:Static f:FilesWindow.TypeWidth}" />
-                    <ColumnDefinition Width="{x:Static f:FilesWindow.SizeWidth}" />
+                    <ColumnDefinition Width="{DynamicResource FileModifiedWidth}" />
+                    <ColumnDefinition Width="{DynamicResource FileTypeWidth}" />
+                    <ColumnDefinition Width="{DynamicResource FileSizeWidth}" />
                 </Grid.ColumnDefinitions>
                 <Grid Margin="12,0,8,0" Opacity="{Binding Faded}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-                    <Image Source="{Binding Icon}" Width="20" Height="20" Margin="0,0,10,0" RenderOptions.BitmapScalingMode="HighQuality" />
-                    <TextBlock Grid.Column="1" Text="{Binding DisplayName}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    <Image Source="{Binding Icon}" Width="{DynamicResource FileIconSize}" Height="{DynamicResource FileIconSize}" Margin="0,0,10,0" RenderOptions.BitmapScalingMode="HighQuality" />
+                    <TextBlock Grid.Column="1" Text="{Binding DisplayName}" FontSize="{DynamicResource FileNameSize}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                     <TextBox Grid.Column="1" Style="{StaticResource RenameBox}" Visibility="{Binding RenameVisibility}" Margin="-8,0,0,0"
                              IsVisibleChanged="RenameBox_IsVisibleChanged" PreviewKeyDown="RenameBox_PreviewKeyDown" LostKeyboardFocus="RenameBox_LostKeyboardFocus" />
                 </Grid>
@@ -248,7 +248,7 @@
                     <Image x:Name="Thumb" Source="{Binding Thumbnail}" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"
                            HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Grid>
-                <TextBlock Text="{Binding DisplayName}" VerticalAlignment="Bottom" Height="32" Margin="6,0,6,4" TextAlignment="Center" FontSize="12"
+                <TextBlock Text="{Binding DisplayName}" Visibility="{DynamicResource TileLabelVisibility}" VerticalAlignment="Bottom" Height="32" Margin="6,0,6,4" TextAlignment="Center" FontSize="12"
                            TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="32" />
                 <TextBox Style="{StaticResource RenameBox}" Visibility="{Binding RenameVisibility}" VerticalAlignment="Bottom" Margin="4,0,4,10"
                          IsVisibleChanged="RenameBox_IsVisibleChanged" PreviewKeyDown="RenameBox_PreviewKeyDown" LostKeyboardFocus="RenameBox_LostKeyboardFocus" />
@@ -575,7 +575,8 @@
                 <!-- Home -->
                 <ScrollViewer x:Name="HomePage" VerticalScrollBarVisibility="Auto" Visibility="Collapsed" Padding="16,0,16,16" Focusable="False">
                     <StackPanel>
-                        <TextBlock Style="{StaticResource HomeHeading}" Text="Pinned" Margin="0,8,0,10" />
+                        <TextBlock x:Name="EmptyHome" Text="Press Ctrl+L to enter a folder path." Margin="0,24" Visibility="Collapsed" />
+                        <TextBlock x:Name="PinsHeading" Style="{StaticResource HomeHeading}" Text="Pinned" Margin="0,8,0,10" />
                         <ItemsControl x:Name="HomePins">
                             <ItemsControl.ItemsPanel>
                                 <ItemsPanelTemplate>
@@ -601,7 +602,7 @@
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
 
-                        <TextBlock Style="{StaticResource HomeHeading}" Text="Drives" />
+                        <TextBlock x:Name="DrivesHeading" Style="{StaticResource HomeHeading}" Text="Drives" />
                         <ItemsControl x:Name="HomeDrives">
                             <ItemsControl.ItemsPanel>
                                 <ItemsPanelTemplate>
@@ -658,7 +659,7 @@
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="160" />
                                             </Grid.ColumnDefinitions>
-                                            <Image Source="{Binding Icon}" Width="20" Height="20" Margin="0,0,10,0" RenderOptions.BitmapScalingMode="HighQuality" />
+                                            <Image Source="{Binding Icon}" Width="{DynamicResource FileIconSize}" Height="{DynamicResource FileIconSize}" Margin="0,0,10,0" RenderOptions.BitmapScalingMode="HighQuality" />
                                             <TextBlock Grid.Column="1" Text="{Binding Name}" Foreground="{DynamicResource TextBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                                             <TextBlock Grid.Column="2" Text="{Binding When}" Foreground="{DynamicResource TextDimBrush}" FontSize="12.5" VerticalAlignment="Center" Margin="10,0" />
                                         </Grid>
@@ -678,9 +679,9 @@
                     <Grid x:Name="ColumnHeaders" Margin="0,0,14,2">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="{x:Static f:FilesWindow.ModifiedWidth}" />
-                            <ColumnDefinition Width="{x:Static f:FilesWindow.TypeWidth}" />
-                            <ColumnDefinition Width="{x:Static f:FilesWindow.SizeWidth}" />
+                            <ColumnDefinition Width="{DynamicResource FileModifiedWidth}" />
+                            <ColumnDefinition Width="{DynamicResource FileTypeWidth}" />
+                            <ColumnDefinition Width="{DynamicResource FileSizeWidth}" />
                         </Grid.ColumnDefinitions>
                         <Button x:Name="NameHeader" Style="{StaticResource ColumnHeader}" Tag="Name" Click="Header_Click" Margin="32,0,0,0" />
                         <Button x:Name="ModifiedHeader" Grid.Column="1" Style="{StaticResource ColumnHeader}" Tag="Modified" Click="Header_Click" />

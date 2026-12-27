@@ -159,6 +159,21 @@ internal sealed class ZoneOverlay : Window
             AddExStyle(new WindowInteropHelper(this).Handle, WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
     }
 
+    internal void ShowOutline(RECT target)
+    {
+        if (_canvas.Children.Count == 0)
+        {
+            var border = new Border { BorderThickness = new Thickness(3), CornerRadius = new CornerRadius(8) };
+            border.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
+            border.SetResourceReference(Border.BackgroundProperty, "TileBrush");
+            _canvas.Children.Add(border);
+            _canvas.SizeChanged += (_, _) => { border.Width = _canvas.ActualWidth; border.Height = _canvas.ActualHeight; };
+        }
+        if (!IsVisible) Show();
+        SetWindowPos(new WindowInteropHelper(this).Handle, HWND_TOPMOST, target.Left, target.Top, target.Width,
+            target.Height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
+
     public void ShowZones(AppBarScreen screen, List<RECT> zones, int highlight)
     {
         if (!IsVisible) Show();

@@ -58,6 +58,10 @@ public sealed partial class NotchWindow : Window
     /// <summary>How many notches are on screen.</summary>
     static int _open;
 
+    Button _copyCode = null!;
+    string? _code;
+    long _codeUntil;
+
     void BuildPop()
     {
         _pop.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
@@ -83,6 +87,15 @@ public sealed partial class NotchWindow : Window
         _popControls.Children.Add(next);
         Grid.SetColumn(_popControls, 2);
         _pop.Children.Add(_popControls);
+        _copyCode = UI.Pill("Copy code", () =>
+        {
+            if (_code != null && Environment.TickCount64 < _codeUntil) _ = NotificationCode.Copy(_code);
+            EndPop();
+        }, primary: true);
+        _copyCode.VerticalAlignment = VerticalAlignment.Center;
+        _copyCode.Visibility = Visibility.Collapsed;
+        Grid.SetColumn(_copyCode, 2);
+        _pop.Children.Add(_copyCode);
         // With song buttons the pop-up takes the mouse itself; a click anywhere else on it still opens it.
         _pop.Background = Brushes.Transparent;
         _pop.MouseLeftButtonUp += (_, e) =>
@@ -97,6 +110,7 @@ public sealed partial class NotchWindow : Window
         _canvas.Children.Add(_pop);
 
         NotificationWatcher.Arrived += OnToast;
+        TelegramDesktop.Summary += OnToast;
         DiscordLink.MessageArrived += OnDiscordMessage;
         Claude.ClaudeHub.Changed += OnClaudeChanged;
         Claude.ClaudeHub.Finished += OnClaudeFinished;
@@ -107,6 +121,7 @@ public sealed partial class NotchWindow : Window
         {
             _open--;
             NotificationWatcher.Arrived -= OnToast;
+            TelegramDesktop.Summary -= OnToast;
             DiscordLink.MessageArrived -= OnDiscordMessage;
             Claude.ClaudeHub.Changed -= OnClaudeChanged;
             Claude.ClaudeHub.Finished -= OnClaudeFinished;
@@ -284,8 +299,14 @@ public sealed partial class NotchWindow : Window
 
     void OnToast(ToastItem item) => Dispatcher.BeginInvoke(() =>
     {
+        if (TelegramDesktop.IsTelegram(item.AppId))
+        {
+            var icon = _context.Apps.Find(TelegramDesktop.AppId)?.Icon;
+            ShowPop(icon, true, $"Telegram · {item.Title}", item.Body, TelegramDesktop.Open, notification: true, telegram: true);
+            return;
+        }
         var app = _context.Apps.Find(item.AppId);
-        ShowPop(app?.Icon, false, app != null ? $"{app.Name} · {item.Title}" : item.Title, item.Body, OpenNotifications);
+        ShowPop(app?.Icon, false, app != null ? $"{app.Name} · {item.Title}" : item.Title, item.Body, OpenNotifications, notification: true);
     });
 
     void OpenNotifications() => Dispatcher.BeginInvoke(() =>
@@ -298,20 +319,23 @@ public sealed partial class NotchWindow : Window
     void OnDiscordMessage(DiscordMessage message) => Dispatcher.BeginInvoke(() =>
     {
         if (!App.Settings.Island.DiscordMessages || message.Quiet) return;
-        ShowPop(DiscordLink.Avatar(message.Avatar), true, message.Title, message.Text, () => DiscordLink.Open(message));
+        ShowPop(DiscordLink.Avatar(message.Avatar), true, message.Title, message.Text, () => DiscordLink.Open(message), notification: true);
     });
 
     /// <summary>Grows the notch wide to show a notification for a few seconds. Resting the mouse on it keeps it; clicking opens it.</summary>
-    void ShowPop(ImageSource? icon, bool round, string title, string body, Action click, double? seconds = null, bool song = false)
+    void ShowPop(ImageSource? icon, bool round, string title, string body, Action click, double? seconds = null, bool song = false, bool notification = false, bool telegram = false)
     {
-        if (App.Private) return;
+        if (App.SensitiveHidden) return;
         // Not over a game or with Do Not Disturb on, and not while Home is open.
-        if (!_style.Popups || !IsVisible || _expanded || GameMode.Active || DoNotDisturb.IsOn) return;
+        if (!_style.Popups || !IsVisible || _drawerOpen || _expanded || GameMode.Active || DoNotDisturb.IsOn) return;
         // With a notch on every screen, only the one where you are pops up.
         if (_open > 1 && WindowManagement.ZoneManager.ScreenAtCursor().HMonitor != Screen.HMonitor) return;
         _songPop = song;
         _popControls.Visibility = song ? Visibility.Visible : Visibility.Collapsed;
-        _pop.IsHitTestVisible = song;
+        _code = notification && App.Settings.CodeActions ? NotificationCode.Find(title + " " + body) : null;
+        _codeUntil = Environment.TickCount64 + 60_000;
+        _copyCode.Visibility = _code == null ? Visibility.Collapsed : Visibility.Visible;
+        _pop.IsHitTestVisible = song || _code != null;
         _popIcon.Source = icon;
         _popIcon.Clip = round ? new EllipseGeometry(new Point(18, 18), 18, 18) : song ? new RectangleGeometry(new Rect(0, 0, 36, 36), 8, 8) : null;
         _popIcon.Visibility = icon != null ? Visibility.Visible : Visibility.Collapsed;
@@ -321,10 +345,15 @@ public sealed partial class NotchWindow : Window
         _popBody.Visibility = body.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         _popClick = click;
 
+        if (_bar != null)
+        {
+            _anchor = _bar.Anchor(song ? "media" : telegram ? "telegram" : "notifications");
+            if (_inPop) SetSize(false);
+        }
         if (!_inPop)
         {
             _inPop = true;
-            HideGlow();
+            if (_bar == null) HideGlow();
             SetSize(false);
             AnimateTo(PopProgressProperty, 1, 180);
         }
@@ -333,7 +362,7 @@ public sealed partial class NotchWindow : Window
         _popTimer.Tick += PopTimeUp;
         _popTimer.Stop();
         _popTimer.Interval = TimeSpan.FromSeconds(seconds ?? Math.Clamp(_style.PopupSeconds, 2, 30));
-        if (!IsMouseOver) _popTimer.Start();
+        if (_bar == null ? !IsMouseOver : !_pop.IsMouseOver && !_body.IsMouseOver) _popTimer.Start();
     }
 
     void PopTimeUp(object? sender, EventArgs e) => EndPop();
@@ -343,6 +372,8 @@ public sealed partial class NotchWindow : Window
         _popTimer?.Stop();
         _pop.IsHitTestVisible = false;
         _songPop = false;
+        _code = null;
+        _popClick = null;
         if (!_inPop) return;
         _inPop = false;
         if (!animate)
@@ -367,6 +398,7 @@ public sealed partial class NotchWindow : Window
     readonly TranslateTransform _popClipOrigin = new();
     readonly NotchGlow _glowWin;
     readonly NotchClockFace _small;
+    readonly ShellBar? _bar;
     readonly TextBlock _side = UI.Label("", 12.5, bold: true);
     readonly Grid _panel = new() { Width = BigW, Height = BigH };
     readonly Border _pageHost = new();
@@ -415,26 +447,90 @@ public sealed partial class NotchWindow : Window
             Accent = () => _accent,
             ShowTab = ShowTab,
             Collapse = () => Collapse(),
+            Paste = PasteSelection,
             Activate = TakeFocus,
             BeginAppMenu = BeginAppMenu
         };
 
         _glowWin = new NotchGlow();
-        _glowWin.SetEdge(NotchShape.Edge(Room, Face.Width, Face.Height, Ear, Face.Radius));
+
         _glowWin.Configure(_style);
-        var activity = new StackPanel { Orientation = Orientation.Horizontal, Children = { _speakers, _side } };
-        _small = new NotchClockFace(Face, _style.Seconds, activity, _pet);
+        BindActivity();
+        var activity = new StackPanel { Orientation = Orientation.Horizontal, Children = { _camera, _speakers, _wave, _side } };
+        _small = new NotchClockFace(Face, _style.Seconds, activity, _pet, inlineDate: App.Settings.UseShellBar);
+        if (App.Settings.UseShellBar)
+        {
+            _bar = new ShellBar(screen.Bounds.Width / WindowManagement.WmNative.ScaleFor(screen.HMonitor),
+                App.Settings.TopBarHeight, Face.Width, OpenBarPanel, () => _ = _media.PlayPauseAsync(), right =>
+                {
+                    Collapse(false);
+                    ShellSidebar.Toggle(Screen, right, OpenDockTab);
+                });
+            _canvas.Children.Add(_bar);
+            _anchor = _bar.Width / 2;
+            _outline.Geometry.Figures[0].IsClosed = false;
+            _glowWin.SetContour(_bar.Width);
+        }
+        else _glowWin.SetEdge(NotchShape.Edge(Room, Face.Width, Face.Height, Ear, Face.Radius));
         BuildShape();
         BuildSmall();
         BuildPop();
         BuildPanel();
+        if (_bar != null)
+        {
+            _flyout.Clip = new GeometryGroup { Children = { _outline.Geometry }, Transform = _clipOrigin };
+            _canvas.Children.Add(_flyout);
+            foreach (var child in new FrameworkElement[] { _body, _pop, _panel, _flyout }) Canvas.SetTop(child, _bar.Height);
+            Canvas.SetTop(_small, (_bar.Height - Face.Height) / 2);
+        }
         Content = _canvas;
+        AllowDrop = true;
+        DragOver += (_, e) =>
+        {
+            if (e.Handled || App.Private || !e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+            e.Effects = e.AllowedEffects & DragDropEffects.Copy;
+            e.Handled = true;
+        };
+        Drop += (_, e) =>
+        {
+            if (e.Handled || App.Private || !e.AllowedEffects.HasFlag(DragDropEffects.Copy) ||
+                !e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+            e.Handled = true;
+            e.Effects = DragDropEffects.None;
+            try
+            {
+                if (ClipStore.Read(e.Data, true) is not { Files: not null } clip || !clipboard.Store.Add(clip)) return;
+                e.Effects = DragDropEffects.Copy;
+                if (_expanded) ShowTab("clipboard"); else Expand("clipboard");
+            }
+            catch (Exception ex) { Log.Error("Could not stash the dropped files", ex); }
+        };
 
         _hoverTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(Math.Clamp(_style.HoverDelay, 0, 2000)), DispatcherPriority.Normal, (_, _) => { _hoverTimer!.Stop(); Expand(); }, Dispatcher);
         _hoverTimer.Stop();
+        if (_bar != null)
+        {
+            var clock = new Border { Background = Brushes.Transparent, Width = Face.Width, Height = _bar.Height, Cursor = Cursors.Hand };
+            Canvas.SetLeft(clock, (_bar.Width - Face.Width) / 2);
+            _canvas.Children.Add(clock);
+            clock.ContextMenu = _body.ContextMenu;
+            foreach (var surface in new UIElement[] { _pop, _body })
+            {
+                surface.MouseEnter += (_, _) => { if (_inPop) _popTimer?.Stop(); };
+                surface.MouseLeave += (_, _) => { if (_inPop) _popTimer?.Start(); };
+            }
+            clock.MouseEnter += (_, _) => { if (!_expanded && !_inPop && !_drawerOpen) _hoverTimer.Start(); };
+            clock.MouseLeave += (_, _) => _hoverTimer.Stop();
+            clock.MouseLeftButtonUp += (_, _) =>
+            {
+                _hoverTimer.Stop();
+                if (_expanded && _compact == null) Collapse();
+                else OpenDockTab("home");
+            };
+        }
         _leaveTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(380), DispatcherPriority.Normal, (_, _) => { _leaveTimer!.Stop(); if (!KeepOpen) Collapse(); }, Dispatcher);
         _leaveTimer.Stop();
-        _tickTimer = new DispatcherTimer(TimeSpan.FromSeconds(1.5), DispatcherPriority.Background, (_, _) => _page?.Tick(), Dispatcher);
+        _tickTimer = new DispatcherTimer(TimeSpan.FromSeconds(1.5), DispatcherPriority.Background, (_, _) => (_compact ?? _page)?.Tick(), Dispatcher);
         _tickTimer.Stop();
         _clockTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher);
         _clockTimer.Tick += (_, _) => UpdateClock();
@@ -443,8 +539,8 @@ public sealed partial class NotchWindow : Window
         {
             _leaveTimer.Stop();
             // Over a notification: keep it up (click opens it) instead of opening Home.
-            if (_inPop) _popTimer?.Stop();
-            else if (!_expanded) _hoverTimer.Start();
+            if (_inPop && _bar == null) _popTimer?.Stop();
+            else if (!_expanded && _bar == null) _hoverTimer.Start();
         };
         MouseLeave += (_, _) =>
         {
@@ -489,6 +585,7 @@ public sealed partial class NotchWindow : Window
         };
         Closed += (_, _) =>
         {
+            ShellSidebar.Dismiss(Screen);
             _media.Changed -= OnMediaChanged;
             FocusTimer.Changed -= UpdateSide;
             App.ProgressChanged -= UpdateSide;
@@ -526,7 +623,7 @@ public sealed partial class NotchWindow : Window
     internal void RefreshGlow()
     {
         _glowWin.Configure(_style);
-        if (!_style.Glow || _expanded || _inPop || !IsVisible)
+        if (!_style.Glow || _bar == null && (_expanded || _inPop) || !IsVisible)
         {
             HideGlow();
             return;
@@ -559,9 +656,13 @@ public sealed partial class NotchWindow : Window
         menu.Items.Add(Item("Windows Settings", () => ToolsMenu.WindowsSettings()));
         menu.Items.Add(Item("Customise clock notch", () => { Collapse(); App.Instance.ShowClockSettings(); }));
         menu.Items.Add(Item("DeskShell settings", () => App.Instance.ShowSettings()));
+#if WPF_RUST
+        menu.Items.Add(Item("Quit WPF preview", () => App.Instance.Quit()));
+#endif
         menu.Opened += (_, _) => { _hoverTimer.Stop(); _menuOpen = true; };
         menu.Closed += (_, _) => _menuOpen = false;
         _body.ContextMenu = menu;
+        if (_bar != null) _bar.ContextMenu = menu;
         _body.MouseLeftButtonUp += (_, _) =>
         {
             if (_expanded) return;
@@ -588,6 +689,11 @@ public sealed partial class NotchWindow : Window
     {
         var now = DateTime.Now;
         _small.UpdateTime(now);
+        if (!_style.Seconds || now.Minute != _agendaMinute)
+        {
+            _agendaMinute = now.Minute;
+            AgendaChanged();
+        }
         _headDate.Text = _modeWarning ?? now.ToString("dddd, d MMM");
         // Wake again exactly when the shown time changes.
         _clockTimer.Interval = _style.Seconds ? TimeSpan.FromMilliseconds(1000 - now.Millisecond + 5)
@@ -618,10 +724,25 @@ public sealed partial class NotchWindow : Window
         if (IsVisible) UpdateSide();
     }
 
+    int _agendaMinute = -1;
+    bool _canWave;
+
     void UpdateSide()
     {
         if (!Face.Activity) return;
+        _canWave = false;
+        _wave.Visibility = Visibility.Collapsed;
+        _camera.Visibility = _cameraOn || InCall && DiscordLink.Call?.Self?.Video == true ? Visibility.Visible : Visibility.Collapsed;
+        _side.ToolTip = null;
         _speakers.Children.Clear();
+        if (_showVolume > Environment.TickCount64 && _lastVolume is int volume)
+        {
+            _side.FontFamily = UI.Font;
+            _side.Text = $"{volume}%";
+            _side.Foreground = _accent;
+            _side.ToolTip = "Output volume";
+            return;
+        }
         if (InCall)
         {
             var call = DiscordLink.Call!;
@@ -636,8 +757,9 @@ public sealed partial class NotchWindow : Window
             }
             _side.FontFamily = talking.Count > 4 ? UI.Font : UI.Icons;
             _side.FontSize = 12;
-            _side.Text = talking.Count > 4 ? $"+{talking.Count - 4}" : talking.Count == 0 ? "" : "";
-            _side.Foreground = Avatars.Talking;
+            var quiet = call.Self is { Muted: true } or { Deafened: true };
+            _side.Text = talking.Count > 4 ? $"+{talking.Count - 4}" : quiet ? call.Self!.Deafened ? "\uE74F" : "\uE720" : talking.Count == 0 ? "" : "";
+            _side.Foreground = quiet ? UI.Accent : Avatars.Talking;
             _side.Margin = new Thickness(0, 0, talking.Count > 0 && talking.Count <= 4 ? 2 : 4, 1);
             // Look again when someone's moment after talking runs out.
             if (talking.Any(p => !p.Speaking))
@@ -662,8 +784,17 @@ public sealed partial class NotchWindow : Window
             _side.Text = task.Caption;
             _side.Foreground = _accent;
         }
+        else if (Planner.Current.NextEvent(DateTime.Now) is { Start: { } start } entry && start <= DateTime.Now.AddMinutes(60))
+        {
+            _side.FontFamily = UI.Font;
+            _side.FontSize = 12;
+            _side.Text = $"{Math.Max(1, Math.Ceiling((start - DateTime.Now).TotalMinutes))}m";
+            _side.ToolTip = $"{entry.Title} · {entry.When}";
+            _side.Foreground = _accent;
+        }
         else if (_musicPlaying)
         {
+            _canWave = true;
             _side.FontFamily = UI.Icons;
             _side.FontSize = 12;
             _side.Text = "";
@@ -675,6 +806,7 @@ public sealed partial class NotchWindow : Window
     void OnMediaChanged() => Dispatcher.BeginInvoke(async () =>
     {
         var now = await _media.GetAsync();
+        _bar?.UpdateMedia(now);
         _musicPlaying = now?.IsPlaying == true;
         UpdateSide();
         SongChanged(now);
@@ -729,7 +861,9 @@ public sealed partial class NotchWindow : Window
         _headGlyph.Foreground = ThemeManager.Brushes.OnAccent;
         _headTitle.Margin = new Thickness(11, 0, 0, 0);
         var divider = new Border { Width = 1, Height = 18, Background = UI.Faint, Margin = new Thickness(16, 0, 16, 0) };
-        var left = new DockPanel { Children = { badge, _headTitle, divider, _headDate } };
+        var agenda = new Button { Content = _agenda, Template = UI.Bare(), Margin = new(14,0,10,0), Cursor = Cursors.Hand, Focusable = false };
+        agenda.Click += (_, _) => ShowTab("planner");
+        var left = new DockPanel { Children = { badge, _headTitle, divider, _headDate, agenda } };
         var mode = HeaderButton("", "Light and dark mode", SwitchMode);
         ModeButton.Attach(mode, (TextBlock)((Border)mode.Content).Child);
         var colours = HeaderButton("", "Colours", () => _colours.IsOpen = !_colours.IsOpen);
@@ -818,6 +952,7 @@ public sealed partial class NotchWindow : Window
                 if (_tabDraft != null) return;
                 ShowTab(id);
                 if (_page is AppsPage) FocusAppsSearch();
+                else if (_page is ClipboardPage clips) { TakeFocus(); clips.FocusSearch(); }
             };
             _tabs.Children.Add(button);
         }
@@ -886,9 +1021,16 @@ public sealed partial class NotchWindow : Window
 
     void ShowTab(string id)
     {
+        if (_compact != null)
+        {
+            ClearFlyout();
+            SetSize(true);
+            _panel.Visibility = Visibility.Visible;
+        }
         if (!_pages.TryGetValue(id, out var page)) _pages[id] = page = NotchPage.Create(id, _context);
         _page = page;
         _pageHost.Child = page.View;
+        AgendaChanged();
         _headGlyph.Text = page.Glyph;
         _headTitle.Text = page.Title;
         MarkTab();
@@ -1009,6 +1151,48 @@ public sealed partial class NotchWindow : Window
         else TakeFocus();
     }
 
+    internal void ToggleTab(string tab)
+    {
+        if (_expanded && (_compact ?? _page)?.Id == tab) Collapse();
+        else OpenDockTab(tab);
+    }
+
+    internal void OpenDockTab(string tab)
+    {
+        if (App.Private || !IsVisible) return;
+        if (_expanded) ShowTab(tab); else Expand(tab);
+        TakeFocus();
+    }
+
+    internal void OpenClipboard()
+    {
+        if (App.Private || !IsVisible) return;
+        if (_expanded && _page is ClipboardPage && IsActive) { Collapse(); return; }
+        if (_expanded) ShowTab("clipboard"); else Expand("clipboard");
+        if (_page is ClipboardPage clips) { TakeFocus(); clips.FocusSearch(); }
+    }
+
+    async void PasteSelection()
+    {
+        var target = _previousForeground;
+        var sequence = ClipboardHistory.GetClipboardSequenceNumber();
+        Collapse();
+        if (target == 0) return;
+        // Only paste into the app that yielded focus to this panel. If focus or
+        // clipboard contents changed, leave the item copied for a manual paste.
+        for (int attempt = 0; attempt < 20; attempt++)
+        {
+            await Task.Delay(20);
+            if (App.Private || GetForegroundWindow() != target || ClipboardHistory.GetClipboardSequenceNumber() != sequence) return;
+            if (new[] { 0x10, 0x11, 0x12, 0x5B, 0x5C, 0x0D }.Any(k => (WindowManagement.WmNative.GetAsyncKeyState(k) & 0x8000) != 0)) continue;
+            WindowManagement.WmNative.keybd_event(0x11, 0, 0, 0);
+            WindowManagement.WmNative.keybd_event(0x56, 0, 0, 0);
+            WindowManagement.WmNative.keybd_event(0x56, 0, 2, 0);
+            WindowManagement.WmNative.keybd_event(0x11, 0, 2, 0);
+            return;
+        }
+    }
+
     async void SwitchMode()
     {
         var tab = _page?.Id ?? "home";
@@ -1034,22 +1218,30 @@ public sealed partial class NotchWindow : Window
         if (_inPop)
         {
             // Grow straight from the notification into Home.
+            _code = null;
+            _popClick = null;
+            _pop.IsHitTestVisible = false;
             _popTimer?.Stop();
             _inPop = false;
             AnimateTo(PopProgressProperty, 0, 200);
         }
-        HideGlow();
+        if (_bar == null) HideGlow();
+        else
+        {
+            ClearFlyout();
+            _anchor = _bar.Anchor(restoreTab ?? "home");
+        }
         SetSize(true);
         _panel.Visibility = Visibility.Visible;
-        ShowTab(restoreTab ?? _page?.Id ?? "home");
+        ShowTab(restoreTab ?? (_bar == null ? _page?.Id : null) ?? "home");
         _tickTimer.Start();
-        AnimateTo(ProgressProperty, 1, restoreTab == null ? 200 : 0);
+        AnimateTo(ProgressProperty, 1, _bar != null || restoreTab == null ? 200 : 0);
     }
 
     void AnimateTo(DependencyProperty property, double target, int milliseconds, Action? finished = null)
     {
         var current = (double)GetValue(property);
-        var duration = SystemParameters.ClientAreaAnimation ? milliseconds * Math.Abs(target - current) : 0;
+        var duration = SystemParameters.ClientAreaAnimation && (_bar == null || App.Settings.ShellMotion) ? milliseconds * Math.Abs(target - current) : 0;
         if (duration < 1)
         {
             BeginAnimation(property, null);
@@ -1068,6 +1260,7 @@ public sealed partial class NotchWindow : Window
         if (!_expanded) return;
         if (_tabDraft != null) EndTabEdit();
         _expanded = false;
+        _bar?.SelectPanel(null);
         _hoverTimer.Stop();
         _leaveTimer.Stop();
         _tickTimer.Stop();
@@ -1083,6 +1276,7 @@ public sealed partial class NotchWindow : Window
         {
             if (_expanded) return;
             _panel.Visibility = Visibility.Collapsed;
+            ClearFlyout();
             SetSize(false);
             RefreshGlow();
         });
@@ -1184,21 +1378,23 @@ public sealed partial class NotchWindow : Window
     /// <summary>Sizes the window for the open panel (big), a notification, or the small notch.</summary>
     void SetSize(bool big)
     {
-        _winW = (big ? BigW : _inPop ? PopW : Face.Width) + 2 * Ear + 2 * Room;
-        _winH = (big ? BigH : _inPop ? PopH : Face.Height) + Room;
+        _winW = _bar?.Width ?? (big ? BigW : _inPop ? PopW : Face.Width) + 2 * Ear + 2 * Room;
+        _winH = _bar == null ? (big ? BigH : _inPop ? PopH : Face.Height) + Room :
+            _bar.Height + (big ? _compact == null ? BigH : _flyout.Height : _inPop ? PopH : 0);
         Width = _winW;
         Height = _winH;
         _canvas.Width = _winW;
         _canvas.Height = _winH;
         _body.Width = _winW;
-        _body.Height = _winH;
+        _body.Height = _winH - (_bar?.Height ?? 0);
         Canvas.SetLeft(_small, (_winW - Face.Width) / 2);
         _pop.Width = PopW;
         _pop.Height = PopH;
-        Canvas.SetLeft(_pop, (_winW - PopW) / 2);
-        _popClipOrigin.X = (PopW - _winW) / 2;
-        var panelLeft = (_winW - BigW) / 2;
-        Canvas.SetLeft(_panel, panelLeft);
+        var popLeft = _bar == null ? (_winW - PopW) / 2 : PanelLeft(_winW, _anchor, PopW);
+        Canvas.SetLeft(_pop, popLeft);
+        _popClipOrigin.X = -popLeft;
+        var panelLeft = _bar == null ? (_winW - BigW) / 2 : PanelLeft(_winW, _anchor, _compact == null ? BigW : _flyout.Width);
+        Canvas.SetLeft(_compact == null ? _panel : _flyout, panelLeft);
         _clipOrigin.X = -panelLeft;
         Place();
         Layout();
@@ -1218,15 +1414,19 @@ public sealed partial class NotchWindow : Window
         if (_glowWin.IsVisible) PlaceGlow();
     }
 
-    /// <summary>The glow window sits exactly over the small notch, above it.</summary>
+    /// <summary>Shell uses a narrow strip along the lower edge. Classic uses the clock outline.</summary>
     void PlaceGlow()
     {
         var scale = WindowManagement.WmNative.ScaleFor(Screen.HMonitor);
         var b = Screen.Bounds;
-        var w = (int)Math.Round(_winW * scale);
-        var h = (int)Math.Round(_winH * scale);
+        var width = _bar?.Width ?? Face.Width + 2 * Ear + 2 * Room;
+        var height = _bar == null ? Face.Height + Room :
+            2 * GlowStrip.PaddingY + (_drawerOpen && !_expanded ? _drawerDepth : Math.Max(0, _winH - _bar.Height));
+        var y = b.Top + (_bar == null ? 0 : (int)Math.Round((_bar.Height - GlowStrip.PaddingY) * scale));
+        var w = (int)Math.Round(width * scale);
+        var h = (int)Math.Round(height * scale);
         for (var i = 0; i < 2; i++)
-            _glowWin.PlaceOver((int)(b.Left + (b.Width - w) / 2), (int)b.Top, w, h, _winW, _winH);
+            _glowWin.PlaceOver((int)(b.Left + (b.Width - w) / 2), (int)y, w, h, width, height);
     }
 
     /// <summary>Draws the shape for the current <see cref="Progress"/>, between the small notch and the open panel.</summary>
@@ -1235,6 +1435,7 @@ public sealed partial class NotchWindow : Window
         if (_winW <= 0) return;
         var p = Progress;
         var m = PopProgress;
+        if (_bar != null) { LayoutBar(p, m); return; }
         // Small → (a notification's size) → the open panel
         var w0 = Face.Width + (PopW - Face.Width) * m;
         var h0 = Face.Height + (PopH - Face.Height) * m;
@@ -1253,21 +1454,47 @@ public sealed partial class NotchWindow : Window
     }
 
     bool _drawerOpen;
+    double _drawerDepth;
 
-    /// <summary>While the app drawer is open on this screen it grows out of the notch, so the notch steps aside.</summary>
-    public void SetDrawerOpen(bool open)
+    internal void DrawerContour(double x, double width, double height, double ear, double radius)
     {
+        if (_bar != null && _drawerOpen && !_expanded)
+            _glowWin.SetContour(_bar.Width, x, width, height, ear, radius);
+    }
+
+    /// <summary>Keep Shell visible above its drawer. The classic notch steps aside.</summary>
+    public void SetDrawerOpen(bool open, double depth = 0)
+    {
+        _drawerDepth = depth;
         _drawerOpen = open;
+        if (_bar != null && open) { _hoverTimer.Stop(); Collapse(false); EndPop(false); }
+        if (_bar != null && !open) Layout();
         UpdateVisibility();
+    }
+
+    internal void RefreshPrivacy()
+    {
+        UpdateVisibility();
+        if (App.SensitiveHidden)
+        {
+            _colours.IsOpen = false;
+            _popTitle.Text = _popBody.Text = "";
+            _popIcon.Source = null;
+            _popClick = null;
+        }
+        else UpdateSide();
     }
 
     void UpdateVisibility()
     {
-        var covered = _drawerOpen || App.Settings.Island.HideFullscreen && App.Fullscreen?.IsCovered(Screen.HMonitor) == true;
+        var covered = App.SensitiveHidden || _bar == null && _drawerOpen || App.Settings.Island.HideFullscreen && App.Fullscreen?.IsCovered(Screen.HMonitor) == true;
         Visibility = covered ? Visibility.Hidden : Visibility.Visible;
         if (covered)
         {
+            ShellSidebar.Dismiss(Screen);
+            var wasPop = _inPop;
             EndPop(animate: false);
+            if (wasPop) SetSize(false);
             Collapse(giveFocusBack: false);
             HideGlow();
         }

@@ -22,6 +22,8 @@ public partial class App
     internal void TogglePrivacy()
     {
         Private = !Private;
+        RefreshPrivacy();
+        foreach (var dock in _docks) dock.UpdateVisibility();
         RefreshParking();
         CoverDisplays();
         ApplyBanners();
@@ -161,12 +163,43 @@ internal sealed partial class ControlCentre
         var actions = Row(Btn("Refresh", Reload));
         if (tabs)
         {
-            Add(Label("Select two or more windows to share a resizable frame. Closing the frame returns the apps to their previous positions. Custom frames, elevated apps and games may be incompatible."));
+            Add(Label("Select at least two windows. Add a label to pin the group to the Shell bar. Closing a pinned group releases its windows and keeps the shortcut."));
+            var groups = App.Instance.TabGroups;
+            void Change(Action action)
+            {
+                try { action(); Reload(); }
+                catch (Exception ex) { Status(ex.Message); }
+            }
+            TextBox ShortcutName(string text)
+            {
+                var field = new TextBox { Text = text, Width = 164, MaxLength = 32, VerticalContentAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(2, 4, 6, 4), ToolTip = "Shell bar label" };
+                System.Windows.Automation.AutomationProperties.SetName(field, "Shell bar label");
+                return field;
+            }
+            foreach (var (id, group) in groups.Saved)
+            {
+                var field = ShortcutName(group.Label);
+                var pending = groups.Pending.ContainsKey(id);
+                var row = Row(Btn(pending ? "Restore group" : "Show group", () => Change(() => groups.Recall(id)), true),
+                    field, Btn(string.IsNullOrEmpty(group.Label) ? "Pin to bar" : "Rename", () => Change(() =>
+                    {
+                        if (string.IsNullOrWhiteSpace(field.Text)) throw new InvalidOperationException("Enter a shortcut label.");
+                        groups.Rename(id, field.Text);
+                    })));
+                if (!string.IsNullOrEmpty(group.Label))
+                    row.Children.Add(Btn("Unpin", () => Change(() => groups.Rename(id, ""))));
+                if (pending) row.Children.Add(Btn("Forget", () => Change(() => groups.Forget(id))));
+                Add(Card(Label(string.Join("  ·  ", group.Tabs.Select(t => Path.GetFileNameWithoutExtension(t.Exe))), 15, true), row));
+            }
+            var shortcut = ShortcutName("");
+            actions.Children.Add(Label("Bar label (optional)"));
+            actions.Children.Add(shortcut);
             actions.Children.Add(Btn("Group selected", () =>
             {
                 var selection = choices.Where(c => c.Box.IsChecked == true).Select(c => c.Window).ToArray();
                 if (selection.Length < 2) { Status("Select at least two windows."); return; }
-                try { TabFrame.Open(selection); Reload(); }
+                try { groups.Open(selection, shortcut.Text); Reload(); }
                 catch (Exception ex) { Status(ex.Message); }
             }, true));
         }
@@ -197,7 +230,9 @@ internal sealed partial class ControlCentre
 // widgets protect unsaved documents even when the frame process exits abruptly.
 internal sealed class TabFrame : Window
 {
-    static readonly string DirectoryPath = Path.Combine(Settings.Folder, "TabFrames");
+    readonly TabGroups _groups;
+    readonly Guid _id;
+    bool _keep = true, _dirty;
     readonly List<(DesktopWindow App, EmbeddedWindow Host)> _tabs = [];
     readonly StackPanel _strip = new() { Orientation = Orientation.Horizontal };
     readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(250) };
@@ -205,36 +240,77 @@ internal sealed class TabFrame : Window
     bool _syncing;
     [DllImport("user32.dll")] static extern bool GetClientRect(nint hwnd, out RECT rect);
 
-    internal static void Recover()
+    internal static TabFrame Open(TabGroups groups, string directory, Guid id, DesktopWindow[] apps, TabGroup? saved, string label = "")
     {
-        if (!Directory.Exists(DirectoryPath)) return;
-        foreach (var file in Directory.GetFiles(DirectoryPath, "widget-*.restore"))
-            if (Guid.TryParse(Path.GetFileNameWithoutExtension(file)[7..], out var id))
-                try { new EmbeddedWindow(DirectoryPath, id).Recover(); }
-                catch (Exception e) { Log.Error("Tab recovery failed", e); }
-    }
-
-    internal static TabFrame Open(IEnumerable<DesktopWindow> apps)
-    {
-        var frame = new TabFrame();
+        var frame = new TabFrame(groups, id) { ShowActivated = saved == null };
         frame.Show();
         try
         {
+            var hwnd = new WindowInteropHelper(frame).Handle;
+            if (saved != null)
+            {
+                saved.Position.Apply(hwnd, ZoneManager.ScreensLeftToRight());
+                if (saved.Minimized) frame.WindowState = WindowState.Minimized;
+            }
             foreach (var app in apps)
             {
-                var host = new EmbeddedWindow(DirectoryPath, Guid.NewGuid());
-                host.Attach(new WindowInteropHelper(frame).Handle, app);
+                var host = new EmbeddedWindow(directory, Guid.NewGuid());
+                host.Attach(hwnd, app);
                 frame._tabs.Add((app, host));
             }
-            frame.Select(frame._tabs.First().Host);
+            frame.Select(frame._tabs[Math.Clamp(saved?.Selected ?? 0, 0, apps.Length - 1)].Host, saved == null);
+            if (frame._selected == null) throw new InvalidOperationException("The tab group could not be displayed.");
+            frame.SaveGroup(label);
+            frame._keep = false;
             frame._timer.Start();
             return frame;
         }
         catch { frame.Close(); throw; }
     }
 
-    TabFrame()
+    void SaveGroup(string label = "")
     {
+        if (_selected == null || _tabs.Count == 0) return;
+        var position = WorkspacePosition.Capture(new WindowInteropHelper(this).Handle);
+        _groups.Save(_id, new TabGroup(_tabs.Select(t => t.App).ToArray(), _tabs.FindIndex(t => t.Host == _selected),
+            position, WindowState == WindowState.Minimized, _groups.Saved.GetValueOrDefault(_id)?.Label ?? label));
+        _dirty = false;
+    }
+
+    void FlushGroup()
+    {
+        try { SaveGroup(); }
+        catch (Exception e) { _dirty = false; Log.Error("Could not save the tab group", e); }
+    }
+
+    internal void ToggleFromBar()
+    {
+        var foreground = WmNative.GetForegroundWindow();
+        if (WindowState != WindowState.Minimized &&
+            (foreground == _selected?.Window || foreground == new WindowInteropHelper(this).Handle ||
+             HwndSource.FromHwnd(foreground)?.RootVisual is Notch.NotchWindow))
+            WindowState = WindowState.Minimized;
+        else BringBack();
+    }
+
+    internal void BringBack()
+    {
+        WmNative.Activate(new WindowInteropHelper(this).Handle);
+        Sync();
+        if (_selected?.Attached() == true) WmNative.Activate(_selected.Window);
+    }
+
+    internal void CloseForRestart()
+    {
+        _keep = true;
+        FlushGroup();
+        Close();
+    }
+
+    TabFrame(TabGroups groups, Guid id)
+    {
+        _groups = groups;
+        _id = id;
         Title = "DeskShell   /   Tabs";
         Width = 1080; Height = 760; MinWidth = 420; MinHeight = 240;
         ThemeManager.Use(Resources);
@@ -249,14 +325,18 @@ internal sealed class TabFrame : Window
         DockPanel.SetDock(remove, Dock.Right);
         Content = new DockPanel { VerticalAlignment = VerticalAlignment.Top, Height = 56, Children = { remove,
             new ScrollViewer { Content = _strip, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled } } };
-        _timer.Tick += (_, _) => Sync();
-        LocationChanged += (_, _) => Sync();
-        SizeChanged += (_, _) => Sync();
-        StateChanged += (_, _) => Sync();
+        _timer.Tick += (_, _) => { Sync(); if (_dirty) FlushGroup(); };
+        void Changed(object? sender, EventArgs args) { _dirty = true; Sync(); }
+        LocationChanged += Changed;
+        SizeChanged += Changed;
+        StateChanged += Changed;
         Activated += (_, _) => Dispatcher.BeginInvoke(Sync);
+        Closing += (_, _) => { if (!_keep && _dirty) FlushGroup(); };
         Closed += (_, _) =>
         {
             _timer.Stop();
+            try { _groups.Released(_id, _keep); }
+            catch (Exception e) { Log.Error("Could not update the tab group", e); }
             _selected = null;
             foreach (var tab in _tabs)
                 try { tab.Host.Release(); }
@@ -266,9 +346,10 @@ internal sealed class TabFrame : Window
         };
     }
 
-    void Select(EmbeddedWindow selected)
+    void Select(EmbeddedWindow selected, bool activate = true)
     {
         _selected = selected;
+        _dirty = true;
         _strip.Children.Clear();
         foreach (var tab in _tabs)
         {
@@ -279,7 +360,7 @@ internal sealed class TabFrame : Window
             _strip.Children.Add(b);
         }
         Sync();
-        if (_selected == selected && selected.Attached()) WmNative.Activate(selected.Window);
+        if (activate && WindowState != WindowState.Minimized && _selected == selected && selected.Attached()) WmNative.Activate(selected.Window);
     }
 
     void Sync()
@@ -288,6 +369,14 @@ internal sealed class TabFrame : Window
         _syncing = true;
         try
         {
+            // Preserve the whole shortcut if a member exits. Explicit Detach
+            // releases its host (Window == 0) and should still edit the group.
+            if (!string.IsNullOrEmpty(_groups.Saved.GetValueOrDefault(_id)?.Label) &&
+                _tabs.Any(t => t.Host.Window != 0 && !t.Host.Attached()))
+            {
+                Close();
+                return;
+            }
             if (_tabs.RemoveAll(t => !t.Host.Attached()) > 0)
             {
                 if (_tabs.Count == 0) { Close(); return; }
@@ -304,7 +393,7 @@ internal sealed class TabFrame : Window
             if (!IsWindowVisible(hwnd)) ShowWindow(hwnd, 4);
             if (GetClientRect(new WindowInteropHelper(this).Handle, out var r)) _selected.Fit(r.Width, r.Height, 56, 1);
         }
-        catch (Exception e) { Log.Error("Tab frame lost its app", e); Close(); }
+        catch (Exception e) { Log.Error("Tab frame lost its app", e); _keep = true; Close(); }
         finally { _syncing = false; }
     }
 }

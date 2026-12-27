@@ -21,7 +21,7 @@ namespace DeskShell.Files;
 /// </summary>
 public sealed class FolderPane : Border
 {
-    const double ModifiedColumn = 132, SizeColumn = 84, NameInset = 37;
+    internal const double ModifiedColumn = 132, SizeColumn = 84, NameInset = 37;
 
     readonly Button _backButton, _upButton;
     readonly Border _addressBar;
@@ -144,12 +144,18 @@ public sealed class FolderPane : Border
         // ---------- column headers ----------
         var columns = new Grid { Margin = new Thickness(0, 0, 14, 2) }; // 14 lines up with the list's scroll bar
         columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(ModifiedColumn) });
-        columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(SizeColumn) });
+        foreach (var resource in new[] { "PaneModifiedWidth", "PaneSizeWidth" })
+        {
+            var column = new ColumnDefinition();
+            column.SetResourceReference(ColumnDefinition.WidthProperty, resource);
+            columns.ColumnDefinitions.Add(column);
+        }
         var nameHeader = Header("Name", "Name", HorizontalAlignment.Left);
         nameHeader.Margin = new Thickness(NameInset - 10, 0, 0, 0);
         var modifiedHeader = Header("Date modified", "Modified", HorizontalAlignment.Left);
         var sizeHeader = Header("Size", "Size", HorizontalAlignment.Right);
+        modifiedHeader.SetResourceReference(VisibilityProperty, "ModifiedVisibility");
+        sizeHeader.SetResourceReference(VisibilityProperty, "SizeVisibility");
         Grid.SetColumn(modifiedHeader, 1);
         Grid.SetColumn(sizeHeader, 2);
         columns.Children.Add(nameHeader);
@@ -796,6 +802,7 @@ public sealed class FolderPane : Border
             _ = Go(items[0].Path, remember: true);
             return;
         }
+        if (files.Count > 1 && Viewer.ViewerHost.TryOpenDefault(files.Select(f => f.Path).ToArray())) return;
         foreach (var file in files.Take(15)) FileOps.Open(file.Path);
     }
 
@@ -837,7 +844,8 @@ public sealed class FolderPane : Border
             var at = container.TranslatePoint(new Point(0, 0), _overlay);
             Canvas.SetLeft(_renameBox, at.X + NameInset - 9);
             Canvas.SetTop(_renameBox, at.Y + (container.ActualHeight - _renameBox.Height) / 2);
-            _renameBox.Width = Math.Max(80, container.ActualWidth - ModifiedColumn - SizeColumn - NameInset + 9);
+            _renameBox.Width = Math.Max(80, container.ActualWidth - ((GridLength)FindResource("PaneModifiedWidth")).Value
+                - ((GridLength)FindResource("PaneSizeWidth")).Value - NameInset + 9);
             _renameBox.Text = item.Name;
             _renaming = item;
             _renameBox.Visibility = Visibility.Visible;
@@ -1131,19 +1139,19 @@ public sealed class FolderPane : Border
     /// <summary>Icon and name, date modified, size; like the main window's details rows, minus the type column.</summary>
     static DataTemplate RowTemplate => _rowTemplate ??= (DataTemplate)XamlReader.Parse($$"""
         <DataTemplate {{Xmlns}}>
-            <Grid Height="28" Background="Transparent">
+            <Grid Height="{DynamicResource DetailsHeight}" Background="Transparent">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="{{ModifiedColumn}}" />
-                    <ColumnDefinition Width="{{SizeColumn}}" />
+                    <ColumnDefinition Width="{DynamicResource PaneModifiedWidth}" />
+                    <ColumnDefinition Width="{DynamicResource PaneSizeWidth}" />
                 </Grid.ColumnDefinitions>
                 <Grid Margin="10,0,6,0" Opacity="{Binding Faded}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-                    <Image Source="{Binding Icon}" Width="18" Height="18" Margin="0,0,9,0" RenderOptions.BitmapScalingMode="HighQuality" />
-                    <TextBlock Grid.Column="1" Text="{Binding DisplayName}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    <Image Source="{Binding Icon}" Width="{DynamicResource FileIconSize}" Height="{DynamicResource FileIconSize}" Margin="0,0,9,0" RenderOptions.BitmapScalingMode="HighQuality" />
+                    <TextBlock Grid.Column="1" Text="{Binding DisplayName}" FontSize="{DynamicResource FileNameSize}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                 </Grid>
                 <TextBlock Grid.Column="1" Text="{Binding ModifiedText}" Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center"
                            Margin="10,0" FontSize="12" TextTrimming="CharacterEllipsis" />

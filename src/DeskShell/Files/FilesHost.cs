@@ -17,7 +17,7 @@ namespace DeskShell.Files;
 /// </summary>
 public static class FilesHost
 {
-    public const string QuitEventName = "DeskShell.Files.QuitRequest";
+    public const string QuitEventName = Settings.ProfileDirectory + ".Files.QuitRequest";
     // DESKSHELL_FILES_INSTANCE (for development) runs a second explorer process beside the installed one.
     static string Suffix => $"{Environment.UserName}.{Process.GetCurrentProcess().SessionId}" +
                             (Environment.GetEnvironmentVariable("DESKSHELL_FILES_INSTANCE") is { Length: > 0 } instance ? "." + instance : "");
@@ -36,6 +36,7 @@ public static class FilesHost
         Task.Run(() =>
         {
             var request = new Request(path, select, newWindow, false);
+            if (RustPreview.Files(request)) return;
             if (TrySend(request)) return;
             Start(request);
         });
@@ -45,6 +46,7 @@ public static class FilesHost
         Task.Run(() =>
         {
             var request = new Request(null, null, false, false, text ?? "");
+            if (RustPreview.Files(request)) return;
             if (TrySend(request)) return;
             Start(request);
         });
@@ -235,7 +237,7 @@ public sealed class FilesApp : Application
         _idle = new DispatcherTimer(TimeSpan.FromMinutes(2), DispatcherPriority.Background, (_, _) =>
         {
             if (_windows.Count > 0 || _search is { IsVisible: true }) return;
-            if (!Mutex.TryOpenExisting("DeskShell.SingleInstance", out var shell))
+            if (!Mutex.TryOpenExisting(Settings.ProfileDirectory + ".SingleInstance", out var shell))
             {
                 Quit();
                 return;
@@ -358,6 +360,7 @@ public sealed class FilesApp : Application
         if (_search is { IsVisible: true }) QueueIndexWork(Search.FileIndex.Start);
         else
         {
+#if !WPF_RUST
             // Prepare missing snapshots in the background. Existing ones can stay
             // on disk until the search window is opened.
             QueueIndexWork(() =>
@@ -365,6 +368,7 @@ public sealed class FilesApp : Application
                 if (Search.FileIndex.NeedsBuild()) Search.FileIndex.Start();
             });
             _indexIdle.Start();
+#endif
         }
     }
 

@@ -116,12 +116,14 @@ internal static class CentreSmoke
         TestFrame(check);
     }
 
-    static void TestFrame(Action<bool, string> check)
+    internal static void TestFrame(Action<bool, string> check)
     {
         var original = GetForegroundWindow();
         var processes = new List<Process>();
         var files = new List<string>();
         var apps = new List<DesktopWindow>();
+        var session = Directory.CreateTempSubdirectory("tab-groups-");
+        var groups = new TabGroups(session.FullName);
         TabFrame? frame = null;
         try
         {
@@ -142,7 +144,7 @@ internal static class CentreSmoke
             check(IsIconic(first) && App.Instance.IsParked(first), "Parked a fixture");
             App.Instance.Unpark(first); Pump(130);
             check(!IsIconic(first) && !App.Instance.IsParked(first), "Restored fixture");
-            frame = TabFrame.Open(apps);
+            frame = groups.Open(apps.ToArray());
             Pump(320);
             check(IsWindowVisible(first) && !IsWindowVisible(second) && EmbeddedWindow.IsHosted(first), "Selected tab visible");
             var strip = (StackPanel)((ScrollViewer)((DockPanel)frame.Content).Children[1]).Content;
@@ -153,12 +155,60 @@ internal static class CentreSmoke
             check(!IsWindowVisible(second), "Minimised group hides active app");
             frame.WindowState = WindowState.Normal; Pump(250);
             check(IsWindowVisible(second), "Restored group");
+            frame.Width = 744;
+            Pump(250);
+            frame.CloseForRestart();
+            frame = null;
+            Pump(200);
+            check(session.GetFiles("group-*.json").Length == 1 && !session.GetFiles("*.restore").Any() &&
+                apps.All(w => IsWindowVisible(w.Hwnd)), "Restart saves the group and releases both windows");
+            groups = new TabGroups(session.FullName);
+            groups.Start();
+            Pump(300);
+            frame = App.Instance.Windows.OfType<TabFrame>().Single();
+            check(groups.Pending.Count == 0 && IsWindowVisible(second) && !IsWindowVisible(first) &&
+                Math.Abs(frame.ActualWidth - 744) < 3, "Restart restores the active tab and frame size");
+            var saved = System.Text.Json.JsonSerializer.Deserialize<TabGroup>(File.ReadAllText(session.GetFiles("group-*.json").Single().FullName))!;
+            check(saved.Tabs.SequenceEqual(apps) && saved.Selected == 1 && saved.Match([apps[0]], false) == null,
+                "Group preserves order and waits for missing windows");
+            var key = groups.Saved.Single().Key;
+            groups.Rename(key, "  My apps  ");
+            frame.WindowState = WindowState.Minimized;
+            Pump(160);
+            check(groups.Recall(key) == frame && frame.WindowState != WindowState.Minimized, "Recall raises the existing frame");
+            frame.Close(); frame = null; Pump(200);
+            groups = new TabGroups(session.FullName);
+            groups.Start();
+            check(groups.Pending[key].Label == "My apps" && apps.All(w => !EmbeddedWindow.IsHosted(w.Hwnd)),
+                "Closed shortcut survives restart with both apps released");
+            frame = groups.Recall(key); Pump(300);
+            check(IsWindowVisible(second) && !IsWindowVisible(first) && apps.All(w => EmbeddedWindow.IsHosted(w.Hwnd)),
+                "Shortcut reassembles both windows with the selected tab");
+            groups.Rename(key, "");
+            var old = apps[0] with { Exe = @"C:\Apps\DiscordCanary\app-1.2.3\DiscordCanary.exe" };
+            var updated = old with { Exe = @"C:\Apps\DiscordCanary\phoenix-2.0.1\DiscordCanary.exe", Handle = 42, Title = "Changed" };
+            var discord = saved with { Tabs = [old] };
+            check(discord.Match([updated], true) != null && discord.Match([updated], false) == null &&
+                discord.Match([updated, updated with { Handle = 43 }], true) == null &&
+                discord.Match([updated with { Exe = @"D:\Other\app-1.2.3\DiscordCanary.exe" }], true) == null,
+                "Manual recall handles Discord updates only for a unique window in the same installation");
             ((Button)((DockPanel)frame.Content).Children[0]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Pump(150);
+            Pump(350);
             check(!EmbeddedWindow.IsHosted(second) && IsWindowVisible(second), "Detached app");
+            check(System.Text.Json.JsonSerializer.Deserialize<TabGroup>(File.ReadAllText(session.GetFiles("group-*.json").Single().FullName))!.Tabs.Length == 1,
+                "Detached app is removed from the saved group");
             frame.Close(); frame = null; Pump(250);
+            check(!session.EnumerateFiles().Any(), "Closing a group clears its saved session");
+            var missing = Guid.NewGuid();
+            groups.Save(missing, saved with { Tabs = [apps[0], apps[1] with { Exe = "missing-fixture.exe" }] });
+            groups = new TabGroups(session.FullName);
+            groups.Start();
+            check(groups.Pending.ContainsKey(missing) && apps.All(w => !EmbeddedWindow.IsHosted(w.Hwnd)),
+                "An incomplete group remains available without taking over any windows");
+            groups.Forget(missing);
+            check(!groups.Pending.Any() && !session.EnumerateFiles().Any(), "Forgetting an incomplete group clears the file");
             check(apps.All(w => IsWindowVisible(w.Hwnd) && !EmbeddedWindow.IsHosted(w.Hwnd)), "Closing frame restores apps without destroying either window");
-            frame = TabFrame.Open(apps);
+            frame = groups.Open(apps.ToArray());
             Pump(250);
             frame.Close(); frame = null; Pump(200);
             check(apps.All(w => IsWindowVisible(w.Hwnd) && !EmbeddedWindow.IsHosted(w.Hwnd)), "Closing frame restores hidden tabs too");
@@ -170,11 +220,55 @@ internal static class CentreSmoke
             Pump(150);
             check(!EmbeddedWindow.IsHosted(second) && IsWindowVisible(second) && !recovery.EnumerateFiles().Any(), "Fresh journal reader recovers interrupted hidden tab");
             recovery.Delete();
+
+            frame = groups.Open(apps.ToArray(), "Launch test");
+            var pin = groups.Saved.Single().Key;
+            frame.Close(); frame = null; Pump(250);
+            void StopFixture(Process p)
+            {
+                p.Refresh();
+                p.CloseMainWindow();
+                if (!p.WaitForExit(3000)) throw new Exception("Fixture did not close");
+            }
+            void Toggle()
+            {
+                var task = groups.ToggleShortcutAsync(pin);
+                if (!task.IsCompleted)
+                    check(groups.Launching(pin) && groups.ToggleShortcutAsync(pin).IsCompletedSuccessfully,
+                        "Busy shortcut ignores repeated clicks");
+                while (!task.IsCompleted) Pump(80);
+                task.GetAwaiter().GetResult();
+                Pump(200);
+                frame = App.Instance.Windows.OfType<TabFrame>().Single();
+            }
+            StopFixture(processes[1]);
+            Toggle();
+            var pair = groups.Saved[pin].Tabs;
+            check(pair[0].Pid == apps[0].Pid && pair[1].Pid != apps[1].Pid && pair.All(t => EmbeddedWindow.IsHosted(t.Hwnd)),
+                "Shortcut launches only the missing application");
+            Toggle();
+            check(frame!.WindowState == WindowState.Minimized && pair.All(w => !IsWindowVisible(w.Hwnd)),
+                "Second shortcut click minimizes the group");
+            Toggle();
+            check(frame.WindowState != WindowState.Minimized && IsWindowVisible(pair[0].Hwnd),
+                "Third shortcut click restores the selected app");
+            frame.Close(); frame = null; Pump(200);
+            StopFixture(processes[0]);
+            using (var replacement = Process.GetProcessById(pair[1].Pid)) StopFixture(replacement);
+            Toggle();
+            check(groups.Saved[pin].Tabs.All(t => !pair.Any(old => old.Pid == t.Pid) && EmbeddedWindow.IsHosted(t.Hwnd)),
+                "Shortcut starts both missing applications and bundles them");
+            frame!.Close(); frame = null; Pump(200);
         }
         finally
         {
             frame?.Close();
+            session.Delete(true);
             App.Instance.RestoreParked();
+            foreach (var exe in files)
+                foreach (var launched in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(exe)))
+                    if (launched.MainModule?.FileName == exe && processes.All(p => p.Id != launched.Id)) processes.Add(launched);
+                    else launched.Dispose();
             foreach (var p in processes)
             {
                 if (!p.HasExited) { p.CloseMainWindow(); if (!p.WaitForExit(2500)) { p.Kill(); p.WaitForExit(); } }

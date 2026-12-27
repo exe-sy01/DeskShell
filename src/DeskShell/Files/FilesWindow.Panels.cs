@@ -60,7 +60,7 @@ public partial class FilesWindow
             }
             _preview.ShowDetails = which == "details";
             SideHost.Child = _preview;
-            SideColumn.Width = new GridLength(Math.Clamp(FileView.Prefs.SidePanelWidth, 240, 600));
+            SideColumn.Width = new GridLength(Math.Clamp(_layout?.PanelWidth ?? 320, 240, 480));
             SchedulePreview();
         }
         if (remember)
@@ -138,7 +138,8 @@ public partial class FilesWindow
         _dual.MenuRequested += (pane, paths, point) =>
         {
             if (pane.Path == null) return;
-            ShellMenu.Show(_hwnd, pane.Path, paths, point, extended: false, _ => false);
+            var viewer = ViewerCommand(paths.Count == 0 ? [pane.Path] : paths, paths.Count == 0 || paths.Count == 1 && Directory.Exists(paths[0]));
+            ShellMenu.Show(_hwnd, pane.Path, paths, point, extended: false, _ => false, viewer == null ? null : [viewer]);
         };
         _dual.TransferRequested += (pane, move) =>
         {

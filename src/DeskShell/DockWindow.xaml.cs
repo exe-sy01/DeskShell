@@ -25,26 +25,35 @@ public partial class DockWindow : AppBarWindow
     public DockWindow(ShellManager shell, AppBarScreen screen, double height)
         // AppBarMode.None: the dock floats instead of registering as an app bar; WorkAreaReserver
         // keeps its strip free. (Registering made Explorer's hidden taskbar flicker on startup.)
-        : base(shell.AppBarManager, shell.ExplorerHelper, shell.FullScreenHelper, screen, AppBarEdge.Bottom, AppBarMode.None, height)
+        : base(shell.AppBarManager, shell.ExplorerHelper, shell.FullScreenHelper, screen,
+            App.Settings.Floating.Top ? AppBarEdge.Top : AppBarEdge.Bottom, AppBarMode.None,
+            height + (App.Settings.Floating.Top ? App.IslandInset(screen) : 0))
     {
         InitializeComponent();
         var style = App.Settings.DockStyle;
         Resources["DockTitleVisibility"] = style.WindowTitles ? Visibility.Visible : Visibility.Collapsed;
         var system = new DockSystemPanel(App.Settings, () => Notch.TrayPage.Icons(shell));
-        _autoHide = new DockAutoHide(this, system, screen.Bounds, WindowManagement.WmNative.ScaleFor(screen.HMonitor), height, style.RevealZone);
+        var layout = App.Settings.Floating;
+        var inset = layout.Top ? App.IslandInset(screen) : 0;
+        DockRow.Margin = new Thickness(6, inset, 6, 0);
+        _autoHide = new DockAutoHide(this, system, screen.Bounds, WindowManagement.WmNative.ScaleFor(screen.HMonitor),
+            height, style.RevealZone, layout.Top, inset, style.Overlap ? HasOverlap : null, () => _preview != null);
         if (App.DockAutoHidesOn(screen.HMonitor) || App.Fullscreen?.IsCovered(screen.HMonitor) == true) Opacity = 0;
-        var host = style.SeparateSystem ? SystemPill : InlineSystem;
+        var host = style.SeparateSystem || layout.Enabled ? SystemPill : InlineSystem;
         host.Child = system;
+        if (layout.Enabled) BuildIslands(layout);
+        EnableDockInput(layout);
         void SizeDock()
         {
             // Limit scaling on narrow screens so even a full system strip leaves room for apps.
             var scale = Math.Min(Math.Clamp(height / 64, 0.72, 1.75), Math.Max(0.6, ActualWidth / 620));
             DockRow.LayoutTransform = new ScaleTransform(scale, scale);
+            if (layout.Enabled) FitIslands(scale);
         }
         SizeChanged += (_, _) => SizeDock();
         SizeDock();
         // The right-hand pill reserves its space first. Centre apps on the monitor whenever they fit.
-        if (style.SeparateSystem)
+        if (style.SeparateSystem && !layout.Enabled)
         {
             void CentreApps(object sender, SizeChangedEventArgs args)
             {
@@ -73,6 +82,8 @@ public partial class DockWindow : AppBarWindow
         }
         WindowList.ItemsSource = _windows;
         PinList.ItemsSource = DockPins.Items;
+        PinList.PreviewMouseUp += NewWindowOnMiddleClick;
+        WindowList.PreviewMouseUp += NewWindowOnMiddleClick;
         var windowChanges = _windows as INotifyCollectionChanged;
         void WindowsChanged(object? sender, NotifyCollectionChangedEventArgs args) => UpdatePinDivider();
         if (windowChanges != null) windowChanges.CollectionChanged += WindowsChanged;
@@ -83,6 +94,9 @@ public partial class DockWindow : AppBarWindow
         Closed += (_, _) =>
         {
             _autoHide.Dispose();
+            StopIslands();
+            CancelMove();
+            ClosePreview();
             DockPins.Changed -= OnPinsChanged;
             if (windowChanges != null) windowChanges.CollectionChanged -= WindowsChanged;
             if (App.Fullscreen != null) App.Fullscreen.Changed -= UpdateVisibility;
@@ -135,6 +149,31 @@ public partial class DockWindow : AppBarWindow
 
     // ---------- pinned items ----------
 
+    internal void ActivateSlot(int index, bool launch)
+    {
+        if (index < 0) return;
+        if (index < DockPins.Items.Count)
+        {
+            var pin = DockPins.Items[index];
+            if (launch) DockPins.Launch(pin.Pin);
+            else DockPins.Activate(pin);
+        }
+        else if (_windows?.OfType<ApplicationWindow>().ElementAtOrDefault(index - DockPins.Items.Count) is { } window)
+        {
+            if (launch) DockPins.NewWindow(window);
+            else TaskCommands.Activate.Execute(window);
+        }
+    }
+
+    static void NewWindowOnMiddleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Middle || e.OriginalSource is not FrameworkElement element) return;
+        if (element.DataContext is DockPinItem item) DockPins.Launch(item.Pin);
+        else if (element.DataContext is ApplicationWindow window) DockPins.NewWindow(window);
+        else return;
+        e.Handled = true;
+    }
+
     static DockPinItem? ItemOf(object sender) => (sender as FrameworkElement)?.DataContext as DockPinItem;
 
     void Pin_Click(object sender, RoutedEventArgs e)
@@ -168,6 +207,10 @@ public partial class DockWindow : AppBarWindow
         e.Handled = true;
     }
 
-    internal void UpdateVisibility() =>
-        _autoHide.Update(App.Fullscreen?.IsCovered(Screen.HMonitor) == true, App.DockAutoHidesOn(Screen.HMonitor));
+    internal void UpdateVisibility()
+    {
+        var covered = App.Fullscreen?.IsCovered(Screen.HMonitor) == true;
+        if (covered || App.Private) { CancelMove(); ClosePreview(); }
+        _autoHide.Update(covered, App.DockAutoHidesOn(Screen.HMonitor));
+    }
 }

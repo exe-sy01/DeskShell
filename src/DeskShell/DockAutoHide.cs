@@ -16,17 +16,24 @@ internal sealed class DockAutoHide : IDisposable
     readonly DispatcherTimer _pointer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(50) };
     bool? _showing;
     long _leaveAt;
+    readonly Func<bool>? _overlap, _inPreview;
+    long _checkAt;
+    bool _obstructed;
 
-    internal DockAutoHide(Window window, DockSystemPanel system, Rectangle bounds, double scale, double height, string zone)
+    internal DockAutoHide(Window window, DockSystemPanel system, Rectangle bounds, double scale, double height, string zone,
+        bool top = false, double inset = 0, Func<bool>? overlap = null, Func<bool>? inPreview = null)
     {
         _window = window;
         _system = system;
-        _edge = RevealArea(bounds, scale, zone);
-        _band = Rectangle.FromLTRB(bounds.Left, bounds.Bottom - (int)Math.Ceiling((height + 5) * scale), bounds.Right, bounds.Bottom);
+        _overlap = overlap;
+        _inPreview = inPreview;
+        _edge = RevealArea(bounds, scale, zone, top);
+        _band = top ? Rectangle.FromLTRB(bounds.Left, bounds.Top, bounds.Right, bounds.Top + (int)Math.Ceiling((inset + height + 5) * scale))
+            : Rectangle.FromLTRB(bounds.Left, bounds.Bottom - (int)Math.Ceiling((height + 5) * scale), bounds.Right, bounds.Bottom);
         _pointer.Tick += (_, _) => CheckPointer();
     }
 
-    internal static Rectangle RevealArea(Rectangle bounds, double scale, string zone)
+    internal static Rectangle RevealArea(Rectangle bounds, double scale, string zone, bool top = false)
     {
         var third = bounds.Width / 3;
         var (left, right) = zone switch
@@ -36,7 +43,9 @@ internal sealed class DockAutoHide : IDisposable
             "right" => (bounds.Right - third, bounds.Right),
             _ => (bounds.Left, bounds.Right)
         };
-        return Rectangle.FromLTRB(left, bounds.Bottom - (int)Math.Ceiling(3 * scale), right, bounds.Bottom);
+        int depth = (int)Math.Ceiling(3 * scale);
+        return top ? Rectangle.FromLTRB(left, bounds.Top, right, bounds.Top + depth)
+            : Rectangle.FromLTRB(left, bounds.Bottom - depth, right, bounds.Bottom);
     }
 
     internal void Update(bool fullscreen, bool autoHide)
@@ -66,7 +75,12 @@ internal sealed class DockAutoHide : IDisposable
         // Once revealed, allow travel across the gap between the app and system pills.
         // Re-entering during a fade reverses it without another trip to the edge.
         var inBand = _window.IsVisible && _window.Opacity > 0 && _band.Contains(x, y);
-        if (_edge.Contains(x, y) || inBand || interacting)
+        if (_overlap != null && now >= _checkAt)
+        {
+            _checkAt = now + 250;
+            _obstructed = _overlap();
+        }
+        if (_edge.Contains(x, y) || inBand || interacting || _inPreview?.Invoke() == true || _overlap != null && !_obstructed)
         {
             _leaveAt = now + 300;
             SetVisible(true);
@@ -77,7 +91,7 @@ internal sealed class DockAutoHide : IDisposable
     void SetVisible(bool show, bool immediate = false)
     {
         if (_showing == show && !immediate) return;
-        var animate = !immediate && _showing.HasValue && SystemParameters.ClientAreaAnimation;
+        var animate = !immediate && _showing.HasValue && App.Settings.Floating.Motion;
         _showing = show;
         var from = _window.Opacity;
         var to = show ? 1.0 : 0.0;
@@ -89,7 +103,7 @@ internal sealed class DockAutoHide : IDisposable
             return;
         }
 
-        var fade = new DoubleAnimation(from, to, TimeSpan.FromMilliseconds(show ? 140 : 180))
+        var fade = new DoubleAnimation(from, to, TimeSpan.FromMilliseconds(App.Settings.Floating.Duration(show ? 140 : 180)))
         {
             EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut },
             FillBehavior = FillBehavior.Stop

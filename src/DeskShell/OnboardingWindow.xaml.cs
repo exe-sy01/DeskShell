@@ -29,7 +29,7 @@ public partial class OnboardingWindow : Window
         SizeChanged += (_, _) => Sidebar.Visibility = ActualWidth >= 880 && ActualHeight >= 530
             ? Visibility.Visible : Visibility.Collapsed;
         SourceInitialized += (_, _) => UpdateTitleBar();
-        (draft.ShowIsland ? draft.UseNotch ? Notch : Pill : NoTop).IsChecked = true;
+        (draft.ShowIsland ? draft.UseShellBar ? ShellBarChoice : draft.UseNotch ? Notch : Pill : NoTop).IsChecked = true;
         BuildThemes();
         ShowPage(0);
     }
@@ -69,7 +69,7 @@ public partial class OnboardingWindow : Window
     void LayoutChanged(object sender, RoutedEventArgs e)
     {
         _draft.ShowIsland = sender != NoTop;
-        if (_draft.ShowIsland) _draft.IslandLook = sender == Notch ? "notch" : "pill";
+        if (_draft.ShowIsland) _draft.IslandLook = sender == ShellBarChoice ? "shell" : sender == Notch ? "notch" : "pill";
         AllScreens.IsEnabled = Reserve.IsEnabled = _draft.ShowIsland;
         ShowLayoutTip();
     }
@@ -78,6 +78,8 @@ public partial class OnboardingWindow : Window
     {
         (TipTitle.Text, Tip.Text) = !_draft.ShowIsland
             ? ("A clear top edge", "Use the Home shortcut to open your tiles and controls. You’ll choose that shortcut in step 3.")
+            : _draft.UseShellBar
+                ? ("Meet Shell", "Switch desktops, open apps and control music from the top bar. Hover over the clock to open Home.")
             : _draft.UseNotch
                 ? ("Meet the notch", "Rest your pointer on the clock to open Home. Switch tabs to see your windows, music and notifications.")
                 : ("Meet the island", "Scroll over the pill to move between pages for your apps, music and notifications.");
@@ -131,7 +133,7 @@ public partial class OnboardingWindow : Window
 
     void Review()
     {
-        var top = !_draft.ShowIsland ? "No top bar" : _draft.UseNotch ? "Clock notch" : "Classic island";
+        var top = !_draft.ShowIsland ? "No top bar" : _draft.UseShellBar ? "Shell" : _draft.UseNotch ? "Clock notch" : "Classic island";
         if (_draft.ShowIsland) top += _draft.IslandOnAllMonitors ? " on all monitors" : " on the main monitor";
         var bottom = _draft.ShowWindowsTaskbar ? "Windows taskbar visible" : "Windows taskbar hidden";
         var dock = _draft.ShowDock ? _draft.DockOnAllMonitors ? "dock on all monitors" : "dock on the main monitor" : "dock off";

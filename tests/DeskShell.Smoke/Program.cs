@@ -15,6 +15,99 @@ internal static class Program
     [STAThread]
     static void Main(string[] args)
     {
+        if (args is ["--workspace-fixture"])
+        {
+            var window = new Window { Title = "DeskShell overview fixture", ShowActivated = false,
+                Width = 340, Height = 220, WindowStyle = WindowStyle.None, AllowsTransparency = true, Opacity = 0,
+                Content = new TextBlock { Text = "Workspace preview" } };
+            var watchdog = new DispatcherTimer { Interval = TimeSpan.FromSeconds(25) };
+            watchdog.Tick += (_, _) => window.Close();
+            watchdog.Start();
+            new Application().Run(window);
+            return;
+        }
+        if (args is ["--workspace-move"])
+        {
+            StartSmokeApp();
+            ThemeManager.Refresh();
+            WorkspaceOverviewSmoke.Run(Require);
+            return;
+        }
+        if (args is ["--workspace-roundtrip"])
+        {
+            StartSmokeApp();
+            ShellBarSmoke.RoundTrip(Require);
+            return;
+        }
+        if (args is ["--workspace-probe"])
+        {
+            StartSmokeApp();
+            DesktopSwitcher.Read();
+            var ids = DesktopSwitcher.Ids;
+            Require(DesktopSwitcher.Current >= 0, "Current Windows desktop resolved");
+            for (int i = 0; i < ids.Length; ++i)
+                Require(NativeDesktops.TrySelect(i, ids[i], true, probe: true), $"Workspace {i + 1} matches Explorer");
+            return;
+        }
+        if (args is ["--telegram-api"])
+        {
+            TelegramSmoke.Run(Require);
+            return;
+        }
+        if (args is ["--shell-bar"])
+        {
+            StartSmokeApp();
+            ThemeManager.Refresh();
+            ShellBarSmoke.Run(Require);
+            return;
+        }
+        if (args is ["--planning"])
+        {
+            StartSmokeApp();
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+            ThemeManager.Refresh();
+            PlanningSmoke.Run(Require);
+            return;
+        }
+        if (args is ["--discord"])
+        {
+            StartSmokeApp();
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+            ThemeManager.Refresh();
+            DiscordSmoke.Run(Require);
+            return;
+        }
+        if (args is ["--islands"])
+        {
+            StartSmokeApp();
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+            ThemeManager.Refresh();
+            IslandSmoke.Run(Require);
+            return;
+        }
+        if (args is ["--shortcuts"])
+        {
+            StartSmokeApp();
+            ThemeManager.Refresh();
+            ShortcutSmoke.Run(Require);
+            return;
+        }
+        if (args is ["--viewer"])
+        {
+            StartSmokeApp();
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+            ThemeManager.Refresh();
+            ViewerSmoke.Run(Require);
+            return;
+        }
+        if (args is ["--tab-groups"])
+        {
+            StartSmokeApp();
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+            ThemeManager.Refresh();
+            CentreSmoke.TestFrame(Require);
+            return;
+        }
         if (args is ["--centre"])
         {
             StartSmokeApp();
@@ -178,6 +271,7 @@ internal static class Program
 
     static void StartSmokeApp()
     {
+        Log.Prefix = "[smoke] ";
         var app = new SmokeApp { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Resources.MergedDictionaries.Add(new ResourceDictionary
         {
@@ -205,7 +299,8 @@ internal static class Program
         var items = (ListBox)notch.FindName("OrderList");
         items.SelectedIndex = 1;
         ((Button)notch.FindName("MoveDown")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-        Require(notch.Keys.Take(3).SequenceEqual(new object[] { "home", "windows", "claude" }), "Notch reorder preserves Home and moves the selected tab");
+        Require(notch.Keys.Take(5).SequenceEqual(new object[] { "home", "planner", "quick", "claude", "windows" }),
+            "Notch reorder swaps Quick settings with Planner and preserves Home and existing tabs");
         var settings = new Settings();
         settings.Notch.Tabs = notch.Keys.Cast<string>().ToList();
         Require(settings.Clone().Notch.Tabs.SequenceEqual(settings.Notch.Tabs), "Bar order round-trips through settings JSON");

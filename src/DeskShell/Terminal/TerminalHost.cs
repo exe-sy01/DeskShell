@@ -29,7 +29,7 @@ public static class TerminalHost
                               (Environment.GetEnvironmentVariable("DESKSHELL_TERMINAL_INSTANCE") is { Length: > 0 } instance ? "." + instance : "");
 
     /// <summary>Uninstalling asks terminals to close (updating leaves them running).</summary>
-    public const string QuitEventName = "DeskShell.Terminal.QuitRequest";
+    public const string QuitEventName = Settings.ProfileDirectory + ".Terminal.QuitRequest";
 
     /// <summary>Marks a process as a terminal (the installer leaves those running).</summary>
     public static string ProcessMarker(int pid) => $"DeskShell.Terminal.Process.{pid}";

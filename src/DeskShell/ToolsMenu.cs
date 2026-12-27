@@ -43,6 +43,9 @@ public static class ToolsMenu
         var centre = new MenuItem { Header = "Control centre" };
         centre.Click += (_, _) => { beforeRun?.Invoke(); App.Instance.OpenCentre(); };
         menu.Items.Add(centre);
+        var viewer = new MenuItem { Header = "DeskShell Viewer" };
+        viewer.Click += (_, _) => { beforeRun?.Invoke(); Viewer.ViewerHost.Launch([]); };
+        menu.Items.Add(viewer);
         Shell("Terminal", null);
         Shell("Terminal (admin)", null, admin: true);
         var powerShell = NewestPowerShell().EndsWith("pwsh.exe", StringComparison.OrdinalIgnoreCase) ? "pwsh" : "powershell";
@@ -107,6 +110,7 @@ public static class ToolsMenu
     /// <summary>Starts something, as administrator if asked. Saying no to Windows' prompt isn't an error.</summary>
     public static void Run(string file, bool admin = false, string? args = null)
     {
+        if (!admin && args == null && Viewer.ViewerHost.TryOpenDefault([file])) return;
         try
         {
             var start = new ProcessStartInfo(file) { UseShellExecute = true };

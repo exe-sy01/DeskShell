@@ -49,6 +49,7 @@ internal sealed class WindowPlacer : IDisposable
 
     void OnWindowsChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
+        App.Instance.Tiler.Request();
         if (e.Action != NotifyCollectionChangedAction.Add || e.NewItems == null) return;
         // Windows that already existed when DeskShell started are left alone.
         if (DateTime.Now - _startedAt < TimeSpan.FromSeconds(4)) return;
@@ -67,15 +68,49 @@ internal sealed class WindowPlacer : IDisposable
         }
     }
 
+    [DllImport("user32.dll")] static extern nint GetWindow(nint hwnd, uint command);
+
+    // A launcher can reuse a window class for its login screen, installer and
+    // main window. Only independent, resizable windows share placement history.
+    internal static bool CanAutoSize(nint hwnd)
+    {
+        const int style = -16;
+        const long child = 0x40000000, thickFrame = 0x40000;
+        return GetWindow(hwnd, 4 /* GW_OWNER */) == 0 &&
+            (GetWindowLongPtr(hwnd, style).ToInt64() & (child | thickFrame)) == thickFrame &&
+            (GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64() & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) == 0 &&
+            ClassName(hwnd) is not ("#32770" or "Progman" or "WorkerW" or "Shell_TrayWnd");
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct MinMaxInfo
+    {
+        public POINT Reserved, MaxSize, MaxPosition, MinTrack, MaxTrack;
+    }
+
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW")]
+    static extern nint SendMessageTimeout(nint hwnd, uint message, nint wParam, ref MinMaxInfo info,
+        uint flags, uint timeout, out nuint result);
+
+    // Some custom frames keep WS_THICKFRAME and enforce their own limits.
+    // Query only on restore. Leave a slow or unresponsive app at its chosen size.
+    internal static bool AcceptsSize(nint hwnd, int width, int height)
+    {
+        var info = new MinMaxInfo();
+        if (width <= 0 || height <= 0 ||
+            SendMessageTimeout(hwnd, 0x24 /* WM_GETMINMAXINFO */, 0, ref info, 2 /* SMTO_ABORTIFHUNG */, 100, out _) == 0)
+            return false;
+        return width >= info.MinTrack.X && height >= info.MinTrack.Y &&
+            (info.MaxTrack.X <= 0 || width <= info.MaxTrack.X) &&
+            (info.MaxTrack.Y <= 0 || height <= info.MaxTrack.Y);
+    }
+
     void Place(ApplicationWindow window, IntPtr hwnd)
     {
         if (!IsWindow(hwnd) || !window.ShowInTaskbar || Services.NamedWorkspaces.RecentlyPlaced(hwnd) || Desktop.EmbeddedWindow.SkipPlacement(hwnd)) return;
+        if (App.Instance.Tiler.Managed(hwnd) || !CanAutoSize(hwnd)) return;
         var app = Path.GetFileNameWithoutExtension(window.WinFileName ?? "");
-
-        var rule = App.Settings.AppRules.FirstOrDefault(r =>
-            r.App.Length > 0 &&
-            string.Equals(Path.GetFileNameWithoutExtension(r.App), app, StringComparison.OrdinalIgnoreCase) &&
-            (r.TitleContains.Length == 0 || (window.Title ?? "").Contains(r.TitleContains, StringComparison.OrdinalIgnoreCase)));
+        var rule = RuleFor(window);
 
         if (rule != null)
         {
@@ -95,12 +130,17 @@ internal sealed class WindowPlacer : IDisposable
             return; // that monitor is gone
 
         var placement = new WINDOWPLACEMENT { length = Marshal.SizeOf<WINDOWPLACEMENT>() };
-        if (!GetWindowPlacement(hwnd, ref placement)) return;
+        if (!AcceptsSize(hwnd, rect.Width, rect.Height) || !GetWindowPlacement(hwnd, ref placement)) return;
         placement.rcNormalPosition = rect;
         placement.showCmd = saved.Maximized ? SW_MAXIMIZE : SW_SHOWNORMAL;
         placement.flags = 0;
         SetWindowPlacement(hwnd, ref placement);
     }
+
+    internal static AppRule? RuleFor(ApplicationWindow window) => App.Settings.AppRules.FirstOrDefault(r =>
+        r.App.Length > 0 &&
+        string.Equals(Path.GetFileNameWithoutExtension(r.App), Path.GetFileNameWithoutExtension(window.WinFileName ?? ""), StringComparison.OrdinalIgnoreCase) &&
+        (r.TitleContains.Length == 0 || (window.Title ?? "").Contains(r.TitleContains, StringComparison.OrdinalIgnoreCase)));
 
     static void ApplyRule(AppRule rule, IntPtr hwnd)
     {
@@ -130,7 +170,7 @@ internal sealed class WindowPlacer : IDisposable
 
     static string? KeyOf(ApplicationWindow window)
     {
-        if (string.IsNullOrEmpty(window.WinFileName)) return null;
+        if (string.IsNullOrEmpty(window.WinFileName) || !CanAutoSize(window.Handle)) return null;
         return $"{window.WinFileName.ToLowerInvariant()}|{window.ClassName}";
     }
 
@@ -144,7 +184,7 @@ internal sealed class WindowPlacer : IDisposable
     bool Capture(ApplicationWindow window)
     {
         var key = KeyOf(window);
-        if (key == null || IsIconic(window.Handle) || Desktop.EmbeddedWindow.SkipPlacement(window.Handle)) return false;
+        if (key == null || App.Instance.Tiler.Managed(window.Handle) || IsIconic(window.Handle) || Desktop.EmbeddedWindow.SkipPlacement(window.Handle)) return false;
         var p = new WINDOWPLACEMENT { length = Marshal.SizeOf<WINDOWPLACEMENT>() };
         if (!GetWindowPlacement(window.Handle, ref p)) return false;
         var r = p.rcNormalPosition;

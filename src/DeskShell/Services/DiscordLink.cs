@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
+using System.Net.WebSockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Windows.Media;
@@ -10,13 +12,27 @@ using System.Windows.Threading;
 
 namespace DeskShell.Services;
 
-public sealed record VoicePeer(string Id, string Name, string? Avatar, bool Speaking, bool Muted, bool Deafened);
+public sealed record VoicePeer(string Id, string Name, string? Avatar, bool Speaking, bool Muted, bool Deafened,
+    bool Friend = false, bool LocalMuted = false, bool SelfMuted = false, bool SelfDeafened = false,
+    bool Streaming = false, bool Video = false, bool ServerMuted = false, bool ServerDeafened = false)
+{
+    public string Status => string.Join(" · ", new string?[] {
+        LocalMuted ? "Muted for you" : null,
+        ServerDeafened ? "Server deafened" : ServerMuted ? "Server muted" : null,
+        SelfDeafened ? "Deafened" : SelfMuted ? "Muted" : Speaking ? "Speaking" : null,
+        Streaming ? "Sharing screen" : null, Video ? "Camera on" : null
+    }.Where(s => s != null).DefaultIfEmpty("Listening"));
+}
 
-public sealed record VoiceCall(string Channel, string? Server, IReadOnlyList<VoicePeer> Peers);
+public sealed record VoiceCall(string Channel, string? Server, IReadOnlyList<VoicePeer> Peers,
+    string ChannelId = "", string SelfId = "", bool Controls = false, int Client = 0, string Process = "")
+{
+    public VoicePeer? Self => Peers.FirstOrDefault(p => p.Id == SelfId);
+}
 
 /// <summary>A DM, group DM or direct mention you haven't read yet.</summary>
 public sealed record DiscordMessage(string Id, string ChannelId, string? GuildId, string Kind, string? Channel, string? Server,
-    string Author, string? Avatar, string Text, bool Quiet, string ClientProcess, DateTime Arrived)
+    string Author, string? Avatar, string Text, bool Quiet, string ClientProcess, DateTime Arrived, bool Friend = false)
 {
     /// <summary>"Alex", "Alex · Group name" or "Alex · #general".</summary>
     public string Title => Kind switch
@@ -31,8 +47,7 @@ public sealed record DiscordMessage(string Id, string ChannelId, string? GuildId
 /// What's happening in Discord, as reported by the AIChat Vencord plugin (deskshell.ts) over a
 /// WebSocket to 127.0.0.1:47390: the voice call you're in (who's speaking, who's muted) and DMs
 /// and mentions you haven't read. Only Discord's own pages may connect (checked by their Origin),
-/// so a website open in a browser can't feed it. Nothing is sent back, and messages are only kept
-/// in memory until they're read.
+/// and new plugins verify the shell before enabling call controls. Older plugins remain read-only.
 /// </summary>
 public static class DiscordLink
 {
@@ -43,6 +58,10 @@ public static class DiscordLink
     static CancellationTokenSource? _stop;
     static Dispatcher? _ui;
     static int _nextClient;
+    static readonly Dictionary<int, Session> _sessions = [];
+    static readonly Dictionary<string, long> _failedPairings = [];
+    static byte[]? _key;
+    static long _revision;
     // Each connected Discord (stable, PTB, Canary) reports its own call; the latest one wins.
     static readonly Dictionary<int, (VoiceCall? Call, long At)> _clients = new();
     // Discord re-sends the same call many times a second (any voice change in the server fires it); repeats are ignored.
@@ -64,6 +83,23 @@ public static class DiscordLink
     /// </summary>
     public static bool CoversNotifications => _inUse && App.Settings.Island.DiscordMessages;
 
+    internal static string ConnectionStatus
+    {
+        get
+        {
+            lock (_clients)
+            {
+                if (_listener == null) return "Discord bridge offline";
+                var states = _clients.Keys.Select(id => _clientProcesses[id] +
+                    (_sessions[id].Paired ? " connected" : " read-only · restart Discord after updating AIChat")).ToList();
+                foreach (var (name, at) in _failedPairings)
+                    if (Environment.TickCount64 - at < 120_000)
+                        states.Add($"Pairing incomplete. Quit {name} from its tray menu and reopen it to load the AIChat update.");
+                return states.Count > 0 ? string.Join("   ·   ", states) : "Waiting for Equicord’s AIChat plugin";
+            }
+        }
+    }
+
     /// <summary>A Windows notification id (AUMID) of Discord, PTB or Canary.</summary>
     public static bool IsDiscordApp(string appId) => appId.Contains("discord", StringComparison.OrdinalIgnoreCase);
 
@@ -82,22 +118,39 @@ public static class DiscordLink
     /// <summary>Messages were read, deleted or added.</summary>
     public static event Action? MessagesChanged;
 
-    public static void Start()
+    public static void Start() => Start(Port, null);
+
+    internal static int Start(int port, byte[]? testKey)
     {
         _ui = Dispatcher.CurrentDispatcher;
+        lock (_clients) _failedPairings.Clear();
         _stop = new CancellationTokenSource();
         try
         {
-            _listener = new TcpListener(IPAddress.Loopback, Port);
+            _listener = new TcpListener(IPAddress.Loopback, port);
             _listener.Start();
         }
         catch (SocketException ex)
         {
             Log.Error($"Can't listen for Discord voice calls on port {Port}", ex);
             _listener = null;
-            return;
+            return 0;
+        }
+        _key = testKey;
+        if (port == Port)
+        {
+            try
+            {
+                var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskShell");
+                Directory.CreateDirectory(root);
+                var key = RandomNumberGenerator.GetBytes(32);
+                File.WriteAllBytes(Path.Combine(root, "discord-voice.key"), key);
+                _key = key;
+            }
+            catch (Exception ex) { Log.Error("Discord pairing unavailable", ex); }
         }
         _ = AcceptLoopAsync(_stop.Token);
+        return ((IPEndPoint)_listener.LocalEndpoint).Port;
     }
 
     public static void Stop()
@@ -112,10 +165,31 @@ public static class DiscordLink
         while (!stop.IsCancellationRequested && _listener != null)
         {
             TcpClient client;
-            try { client = await _listener.AcceptTcpClientAsync(stop); }
+            try { client = await _listener.AcceptTcpClientAsync(stop).ConfigureAwait(false); }
             catch { return; }
             var id = Interlocked.Increment(ref _nextClient);
             _ = Task.Run(() => ServeAsync(client, id, stop));
+        }
+    }
+
+    sealed record Pending(string Id, string Channel, string Self, string Target, string Action, bool Value)
+    {
+        internal readonly TaskCompletionSource<bool> Result = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal bool Accepted;
+    }
+
+    sealed class Session(WebSocket socket)
+    {
+        internal bool Paired;
+        internal Pending? Request;
+        readonly SemaphoreSlim _write = new(1);
+
+        internal async Task Send(object packet, CancellationToken token)
+        {
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(packet);
+            await _write.WaitAsync(token);
+            try { await socket.SendAsync(bytes.AsMemory(), WebSocketMessageType.Text, true, token); }
+            finally { _write.Release(); }
         }
     }
 
@@ -126,145 +200,171 @@ public static class DiscordLink
             try
             {
                 var stream = client.GetStream();
-                var origin = await LocalWebSocket.HandshakeAsync(stream, AllowedOrigins, stop);
+                using var opening = CancellationTokenSource.CreateLinkedTokenSource(stop);
+                opening.CancelAfter(5000);
+                var origin = await LocalWebSocket.HandshakeAsync(stream, AllowedOrigins, opening.Token);
                 if (origin == null) return;
-                lock (_clients) _clientProcesses[id] = ClientProcess(origin);
-                _inUse = true;
-                Log.Info("Discord connected");
-                await ReadMessagesAsync(stream, text => OnMessage(id, text), stop);
+                using var socket = WebSocket.CreateFromStream(stream, true, null, Timeout.InfiniteTimeSpan);
+                var session = new Session(socket);
+                var process = ClientProcess(origin);
+                lock (_clients)
+                {
+                    _clientProcesses[id] = process;
+                    _sessions[id] = session;
+                }
+                var buffer = new byte[128 * 1024];
+                while (!stop.IsCancellationRequested)
+                {
+                    int length = 0;
+                    ValueWebSocketReceiveResult part;
+                    do
+                    {
+                        part = await socket.ReceiveAsync(buffer.AsMemory(length), stop);
+                        if (part.MessageType != WebSocketMessageType.Text) return;
+                        length += part.Count;
+                        if (length >= buffer.Length) return;
+                    } while (!part.EndOfMessage);
+                    try
+                    {
+                        using var doc = JsonDocument.Parse(buffer.AsMemory(0, length), new JsonDocumentOptions { MaxDepth = 10 });
+                        var root = doc.RootElement;
+                        if (root.ValueKind != JsonValueKind.Object) continue;
+                        switch (Text(root, "type"))
+                        {
+                            case "voice-hello":
+                                var nonce = Text(root, "challenge");
+                                if (session.Paired || !Guid.TryParseExact(nonce, "D", out _) || _key == null) return;
+                                var proof = Convert.ToHexStringLower(HMACSHA256.HashData(_key, Encoding.ASCII.GetBytes(nonce!)));
+                                await session.Send(new { type = "voice-proof", proof }, stop);
+                                session.Paired = true;
+                                break;
+                            case "voice-result":
+                                lock (_clients)
+                                {
+                                    if (session.Request is { } pending && pending.Id == Text(root, "request"))
+                                    {
+                                        pending.Accepted = Flag(root, "ok");
+                                        if (!pending.Accepted) pending.Result.TrySetResult(false);
+                                        else CheckResult(pending, _clients.GetValueOrDefault(id).Call);
+                                    }
+                                }
+                                break;
+                            case "voice":
+                                var raw = root.GetRawText();
+                                lock (_clients)
+                                {
+                                    _inUse = true;
+                                    if (!_clients.ContainsKey(id))
+                                    {
+                                        _failedPairings.Remove(process);
+                                        Log.Info($"{process} AIChat connected ({(session.Paired ? "paired" : "read-only")})");
+                                    }
+                                    if (_lastVoiceFrame.GetValueOrDefault(id) == raw) continue;
+                                    _lastVoiceFrame[id] = raw;
+                                    var call = ParseCall(root, id, process, session.Paired);
+                                    _clients[id] = (call, ++_revision);
+                                    if (session.Request is { } request) CheckResult(request, call);
+                                }
+                                Publish();
+                                break;
+                            case "message":
+                                OnDiscordMessage(id, root);
+                                break;
+                            case "message-read":
+                                var channel = Text(root, "channelId");
+                                RemoveMessages(m => m.ChannelId == channel);
+                                break;
+                            case "message-deleted":
+                                var deleted = Text(root, "id");
+                                RemoveMessages(m => m.Id == deleted);
+                                break;
+                        }
+                    }
+                    catch (JsonException) { continue; }
+                }
             }
-            catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException or ObjectDisposedException)
+            catch (Exception ex) when (ex is IOException or SocketException or WebSocketException or OperationCanceledException or ObjectDisposedException)
             {
-                // Discord closed or reloaded
+                // Discord closed or reloaded.
             }
-            catch (Exception ex)
-            {
-                Log.Error("Discord voice connection failed", ex);
-            }
+            catch (Exception ex) { Log.Error("Discord voice connection failed", ex); }
             finally
             {
                 lock (_clients)
                 {
+                    if (_sessions.Remove(id, out var session))
+                    {
+                        session.Request?.Result.TrySetResult(false);
+                        if (!stop.IsCancellationRequested && session.Paired && !_clients.ContainsKey(id))
+                        {
+                            var name = _clientProcesses[id];
+                            if (!_failedPairings.ContainsKey(name))
+                                Log.Info($"{name} AIChat disconnected before sending voice state. Fully quit and reopen Discord after updating.");
+                            _failedPairings[name] = Environment.TickCount64;
+                        }
+                    }
                     _clients.Remove(id);
                     _lastVoiceFrame.Remove(id);
                     _clientProcesses.Remove(id);
+                    _inUse = _clients.Count > 0;
                 }
                 Publish();
             }
         }
     }
 
-    /// <summary>Reads WebSocket frames, answering pings and calling <paramref name="onText"/> for each text message.</summary>
-    static async Task ReadMessagesAsync(NetworkStream stream, Action<string> onText, CancellationToken stop)
+    static bool? State(VoiceCall? call, Pending request)
     {
-        var message = new MemoryStream();
-        var head = new byte[14];
-        while (!stop.IsCancellationRequested)
+        if (call == null || !call.Controls || call.ChannelId != request.Channel || call.SelfId != request.Self ||
+            call.Peers.FirstOrDefault(p => p.Id == request.Target) is not { } peer) return null;
+        return request.Action switch
         {
-            await ReadExactAsync(stream, head, 2, stop);
-            var fin = (head[0] & 0x80) != 0;
-            var opcode = head[0] & 0x0F;
-            var masked = (head[1] & 0x80) != 0;
-            long length = head[1] & 0x7F;
-            if (length == 126)
-            {
-                await ReadExactAsync(stream, head, 2, stop);
-                length = (head[0] << 8) | head[1];
-            }
-            else if (length == 127)
-            {
-                await ReadExactAsync(stream, head, 8, stop);
-                length = 0;
-                for (var i = 0; i < 8; i++) length = (length << 8) | head[i];
-            }
-            if (length > 1_000_000) return; // far more than a call ever needs
-            var mask = new byte[4];
-            if (masked) await ReadExactAsync(stream, mask, 4, stop);
-            var payload = new byte[length];
-            await ReadExactAsync(stream, payload, (int)length, stop);
-            if (masked)
-                for (var i = 0; i < payload.Length; i++) payload[i] ^= mask[i % 4];
-
-            switch (opcode)
-            {
-                case 0x0 or 0x1: // continuation / text
-                    message.Write(payload);
-                    if (message.Length > 1_000_000) return;
-                    if (fin)
-                    {
-                        onText(Encoding.UTF8.GetString(message.ToArray()));
-                        message.SetLength(0);
-                    }
-                    break;
-                case 0x8: // close
-                    await stream.WriteAsync(new byte[] { 0x88, 0x00 }, stop);
-                    return;
-                case 0x9: // ping → pong with the same payload (server frames are unmasked)
-                    if (payload.Length <= 125)
-                    {
-                        var pong = new byte[2 + payload.Length];
-                        pong[0] = 0x8A;
-                        pong[1] = (byte)payload.Length;
-                        payload.CopyTo(pong, 2);
-                        await stream.WriteAsync(pong, stop);
-                    }
-                    break;
-            }
-        }
+            "mic" when peer == call.Self && !peer.SelfDeafened => peer.SelfMuted,
+            "deaf" when peer == call.Self => peer.SelfDeafened,
+            "local" when peer != call.Self => peer.LocalMuted,
+            _ => null
+        };
     }
 
-    static async Task ReadExactAsync(NetworkStream stream, byte[] buffer, int count, CancellationToken stop)
+    static void CheckResult(Pending request, VoiceCall? call)
     {
-        var offset = 0;
-        while (offset < count)
-        {
-            var read = await stream.ReadAsync(buffer.AsMemory(offset, count - offset), stop);
-            if (read == 0) throw new IOException("closed");
-            offset += read;
-        }
+        if (State(call, request) is not bool value) request.Result.TrySetResult(false);
+        else if (request.Accepted && request.Value == value) request.Result.TrySetResult(true);
     }
 
-    static void OnMessage(int client, string text)
+    internal static bool Busy(int client)
     {
-        VoiceCall? call;
+        lock (_clients) return _sessions.GetValueOrDefault(client)?.Request != null;
+    }
+
+    internal static async Task<bool> SetVoice(VoiceCall call, string action, string target, bool value)
+    {
+        var request = new Pending(Guid.NewGuid().ToString("N"), call.ChannelId, call.SelfId, target, action, value);
+        Session session;
+        lock (_clients)
+        {
+            if (App.Private || !_sessions.TryGetValue(call.Client, out var current) || current.Request != null ||
+                State(_clients.GetValueOrDefault(call.Client).Call, request) is not bool previous || previous == value) return false;
+            session = current;
+            session.Request = request;
+        }
+        Publish();
         try
         {
-            using var doc = JsonDocument.Parse(text);
-            var root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("type", out var type)) return;
-            switch (type.ValueKind == JsonValueKind.String ? type.GetString() : null)
-            {
-                case "voice":
-                    break;
-                case "message":
-                    OnDiscordMessage(client, root);
-                    return;
-                case "message-read":
-                    // Read the id now: the removal runs later, after this JSON is gone
-                    var readChannel = Text(root, "channelId");
-                    RemoveMessages(m => m.ChannelId == readChannel);
-                    return;
-                case "message-deleted":
-                    var deletedId = Text(root, "id");
-                    RemoveMessages(m => m.Id == deletedId);
-                    return;
-                default:
-                    return;
-            }
-            lock (_clients)
-            {
-                if (_lastVoiceFrame.TryGetValue(client, out var last) && last == text) return;
-                _lastVoiceFrame[client] = text;
-            }
-            call = ParseCall(root);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+            await session.Send(new { type = "voice-control", request = request.Id, channelId = call.ChannelId,
+                selfId = call.SelfId, action, target, value }, timeout.Token);
+            return await request.Result.Task.WaitAsync(timeout.Token);
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is IOException or WebSocketException or InvalidOperationException or OperationCanceledException)
+        { return false; }
+        finally
         {
-            return;
+            lock (_clients) session.Request = null;
+            Publish();
         }
-        lock (_clients) _clients[client] = (call, Environment.TickCount64);
-        Publish();
     }
+
 
     // ---------- messages ----------
 
@@ -299,7 +399,7 @@ public static class DiscordLink
         lock (_clients) process = _clientProcesses.GetValueOrDefault(client, "Discord");
         var message = new DiscordMessage(id!, channel!, guild, Text(root, "kind") ?? "dm", Text(root, "channel"), Text(root, "server"),
             (isObject ? Text(author, "name") : null) ?? "Someone", isObject ? SafeAvatar(Text(author, "avatar")) : null,
-            text.Length > 300 ? text[..300] : text, root.TryGetProperty("quiet", out var q) && q.ValueKind == JsonValueKind.True, process, DateTime.Now);
+            text.Length > 300 ? text[..300] : text, Flag(root, "quiet"), process, DateTime.Now, isObject && Flag(author, "friend"));
 
         _ui?.InvokeAsync(() =>
         {
@@ -391,42 +491,38 @@ public static class DiscordLink
 
     // ---------- voice ----------
 
-    static VoiceCall? ParseCall(JsonElement root)
+    static bool Flag(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True;
+
+    static VoiceCall? ParseCall(JsonElement root, int client, string process, bool paired)
     {
         if (!root.TryGetProperty("channel", out var channel) || channel.ValueKind != JsonValueKind.Object) return null;
-        string? Str(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
-        bool Bool(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True;
-
+        var self = Text(root, "selfId") ?? "";
+        var channelId = Text(channel, "id") ?? "";
         var peers = new List<VoicePeer>();
+        var seen = new HashSet<string>();
         if (root.TryGetProperty("peers", out var list) && list.ValueKind == JsonValueKind.Array)
         {
-            foreach (var p in list.EnumerateArray().Take(50))
+            foreach (var p in list.EnumerateArray())
             {
-                if (p.ValueKind != JsonValueKind.Object) continue;
-                var avatar = Str(p, "avatar");
-                if (avatar != null && !avatar.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) avatar = null;
-                peers.Add(new VoicePeer(
-                    Str(p, "id") ?? "",
-                    Str(p, "name") ?? "Someone",
-                    avatar,
-                    Bool(p, "speaking"),
-                    Bool(p, "muted") || Bool(p, "selfMuted"),
-                    Bool(p, "deafened") || Bool(p, "selfDeafened")));
+                if (p.ValueKind != JsonValueKind.Object || Text(p, "id") is not { } id || !IsSnowflake(id) ||
+                    (peers.Count >= 100 && id != self) || !seen.Add(id)) continue;
+                bool mine = id == self, local = !mine && Flag(p, "localMuted");
+                peers.Add(new VoicePeer(id, Text(p, "name") ?? "Someone", SafeAvatar(Text(p, "avatar")),
+                    Flag(p, "speaking"), Flag(p, "muted") || Flag(p, "selfMuted") || local,
+                    Flag(p, "deafened") || Flag(p, "selfDeafened"), !mine && Flag(p, "friend"), local,
+                    Flag(p, "selfMuted"), Flag(p, "selfDeafened"), Flag(p, "streaming"), Flag(p, "video"),
+                    Flag(p, "muted"), Flag(p, "deafened")));
             }
         }
-        var server = root.TryGetProperty("server", out var s) && s.ValueKind == JsonValueKind.String ? s.GetString() : null;
-        return new VoiceCall(Str(channel, "name") ?? "Voice", server, peers);
+        var controls = paired && Flag(root, "controls") && IsSnowflake(channelId) && seen.Contains(self);
+        return new VoiceCall(Text(channel, "name") ?? "Voice call", Text(root, "server"), peers,
+            channelId, self, controls, client, process);
     }
 
-    static void Publish()
+    static void Publish() => _ui?.InvokeAsync(() =>
     {
-        VoiceCall? call;
         lock (_clients)
-            call = _clients.Values.Where(c => c.Call != null).OrderByDescending(c => c.At).Select(c => c.Call).FirstOrDefault();
-        _ui?.InvokeAsync(() =>
-        {
-            Call = call;
-            CallChanged?.Invoke();
-        });
-    }
+            Call = _clients.Values.Where(c => c.Call != null).OrderByDescending(c => c.At).Select(c => c.Call).FirstOrDefault();
+        CallChanged?.Invoke();
+    });
 }

@@ -18,6 +18,7 @@ sealed class NotchContext
     public required Func<Brush> Accent { get; init; }
     public required Action<string> ShowTab { get; init; }
     public required Action Collapse { get; init; }
+    public Action? Paste { get; init; }
     /// <summary>Lets the notch take keyboard focus (it normally never does, so the app you're in keeps it).</summary>
     public required Action Activate { get; init; }
     /// <summary>A tray app (its icon's window) is about to show its own menu: stay open, below it.</summary>
@@ -56,13 +57,16 @@ abstract class NotchPage(NotchContext context)
     [
         ("home", "Home", ""), ("notifications", "Notifications", ""), ("tray", "Background apps", ""),("voicemeeter", "Voicemeeter", ""), ("claude", "Claude", ""), ("sage", "Sage", ""), ("call", "Voice call",""), ("windows", "Windows", ""), ("system", "System", ""), ("clipboard", "Clipboard", ""), ("notes", "Notes", ""),
         ("tandem", "Tandem workflow", "\uE8FD"), ("focus", "Focus", ""), ("files", "Files", ""), ("apps", "Apps", ""), ("weather", "Weather", ""),
-        ("media", "Music", ""), ("screentime", "Screen time", "")
+        ("media", "Music", ""), ("screentime", "Screen time", ""),
+        ("quick", "Quick settings", "\uE713"), ("planner", "Planner", "\uE787")
     ];
 
     public static NotchPage Create(string id, NotchContext c) => id switch
     {
         "notifications" => new NotificationsPage(c),
         "tray" => new TrayPage(c),
+        "quick" => new QuickSettingsPage(c),
+        "planner" => new PlannerPage(c),
         "voicemeeter" => new VoicemeeterPage(c),
         "claude" => new ClaudePage(c),
         "tandem" => new TandemPage(c),
@@ -109,6 +113,8 @@ sealed class HomePage(NotchContext c) : NotchPage(c)
             {
                 "Screen time" => ScreenTimeCard(), "System" => SystemCard(), "Weather" => WeatherCard(),
                 "Voicemeeter" => VoicemeeterCard(), "Music" => MusicCard(), "Notes" => NotesCard(),
+                "Planner" => PlannerCard(),
+                "Quick settings" => UI.CardBox("\uE713", name, UI.Label("Open  →", 18, true), () => Context.ShowTab("quick")),
                 _ when index >= 0 => UI.CardBox("\uE9D9", name, UI.Label("Open  →", 18, bold: true),
                     () => { Context.Collapse(); App.Instance.OpenCentre((Tool)index); }),
                 _ when Path.IsPathFullyQualified(name) => UI.CardBox("\uE8A7", "Shortcut", UI.Label(Path.GetFileNameWithoutExtension(name), 16, bold: true),
@@ -153,6 +159,21 @@ sealed class HomePage(NotchContext c) : NotchPage(c)
 
     public override void Refresh() { foreach (var r in _refresh) r(); }
     public override void Tick() { foreach (var t in _tick) t(); }
+
+    UIElement PlannerCard()
+    {
+        var next = UI.Label("", 15, true);
+        var detail = UI.Label("", 12, brush: UI.Dim);
+        void Update()
+        {
+            var agenda = Planner.Current.Agenda(DateTime.Now).ToList();
+            next.Text = agenda.FirstOrDefault()?.Title ?? "Nothing scheduled";
+            detail.Text = agenda.FirstOrDefault()?.When ?? "Add an event or task";
+        }
+        _refresh.Add(Update);
+        _tick.Add(Update);
+        return UI.CardBox("\uE787", "Planner", new StackPanel { Children = { next, detail } }, () => Context.ShowTab("planner"));
+    }
 
     UIElement ScreenTimeCard()
     {
@@ -457,29 +478,6 @@ sealed class HomePage(NotchContext c) : NotchPage(c)
         return UI.CardBox("", "Music", body, () => Context.ShowTab("media"));
     }
 
-    internal static Grid ClipRow(ClipboardHistory clipboard, string text, string when)
-    {
-        var row = new Grid { Margin = new Thickness(0, 0, 0, 5) };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.ColumnDefinitions.Add(new ColumnDefinition());
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var chip = new Border { Width = 24, Height = 24, CornerRadius = new CornerRadius(6), Background = UI.Raised, Child = UI.Glyph("", 11, UI.Dim) };
-        var label = UI.Label(text.ReplaceLineEndings(" ").Trim(), 12.5);
-        label.Margin = new Thickness(9, 0, 6, 0);
-        var ago = UI.Label(when, 11, brush: UI.Dim);
-        var copy = UI.Round("", 24, () => clipboard.Restore(text), "Copy again");
-        copy.Margin = new Thickness(6, 0, 0, 0);
-        Grid.SetColumn(label, 1);
-        Grid.SetColumn(ago, 2);
-        Grid.SetColumn(copy, 3);
-        row.Children.Add(chip);
-        row.Children.Add(label);
-        row.Children.Add(ago);
-        row.Children.Add(copy);
-        return row;
-    }
-
     UIElement NotesCard()
     {
         var latest = UI.Label("", 12.5, bold: true);
@@ -521,8 +519,41 @@ sealed class HomePage(NotchContext c) : NotchPage(c)
 /// <summary>Reads CPU, memory and disk on demand; opened once and kept (a performance-counter query is cheap to keep).</summary>
 sealed class StatsHolder
 {
+#if WPF_RUST
+    static WpfRust? worker;
+    static Task<SystemStats>? pending;
+    static SystemStats latest = new(0,0,0,0,null);
+    static StatsService? fallback;
+
+    public SystemStats Sample()
+    {
+        if (fallback != null) return fallback.Sample();
+        if (pending is { IsCompleted:false }) return latest;
+        if (pending != null)
+        {
+            try { latest = pending.GetAwaiter().GetResult(); }
+            catch(Exception ex)
+            {
+                Log.Error("Rust overview fallback",ex);
+                worker?.Dispose();
+                worker = null;
+                fallback = new StatsService(withGpu:false);
+                return fallback.Sample();
+            }
+        }
+        pending = Task.Run(() => (worker ??= new WpfRust()).Overview());
+        return latest;
+    }
+    internal static void Release()
+    {
+        fallback?.Dispose();
+        if(pending is {IsCompleted:false}) _ = pending.ContinueWith(_ => worker?.Dispose());
+        else worker?.Dispose();
+    }
+#else
     static StatsService? _shared;
     public SystemStats Sample() => (_shared ??= new StatsService(withGpu: false)).Sample();
+#endif
 }
 
 // ---------------------------------------------------------------- Voice call
@@ -537,7 +568,7 @@ static class Avatars
     public static Grid Make(VoicePeer peer, double size, bool badge = true)
     {
         var ring = Math.Max(2, size / 18);
-        var root = new Grid { Width = size, Height = size, ToolTip = peer.Name + (peer.Deafened ? " · deafened" : peer.Muted ? " · muted" : "") };
+        var root = new Grid { Width = size, Height = size, ToolTip = peer.Name + (peer.Friend ? " · Friend" : "") + " · " + peer.Status };
         var image = DiscordLink.Avatar(peer.Avatar);
         var inner = size - ring * 3;
         root.Children.Add(new System.Windows.Shapes.Ellipse { Width = inner, Height = inner, Fill = image != null ? new ImageBrush(image) { Stretch = Stretch.UniformToFill } : Blank });
@@ -559,74 +590,6 @@ static class Avatars
             });
         }
         return root;
-    }
-}
-
-sealed class CallPage(NotchContext c) : NotchPage(c)
-{
-    public override string Id => "call";
-    public override string Title => "Voice call";
-    public override string Glyph => "";
-
-    readonly TextBlock _channel = UI.Label("", 18, bold: true, font: UI.Display);
-    readonly TextBlock _server = UI.Label("", 12.5, brush: UI.Dim);
-    readonly TextBlock _talking = UI.Label("", 12.5, brush: UI.Dim);
-    readonly WrapPanel _people = new();
-    bool _listening;
-
-    protected override UIElement Build()
-    {
-        var head = new DockPanel { Margin = new Thickness(4, 0, 4, 12) };
-        _talking.HorizontalAlignment = HorizontalAlignment.Right;
-        DockPanel.SetDock(_talking, Dock.Right);
-        head.Children.Add(_talking);
-        var names = new StackPanel { Orientation = Orientation.Horizontal };
-        names.Children.Add(UI.Glyph("", 16, Avatars.Talking));
-        _channel.Margin = new Thickness(10, 0, 10, 0);
-        names.Children.Add(_channel);
-        names.Children.Add(_server);
-        head.Children.Add(names);
-        var page = new DockPanel();
-        DockPanel.SetDock(head, Dock.Top);
-        page.Children.Add(head);
-        page.Children.Add(new ScrollViewer { Content = _people, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
-        return page;
-    }
-
-    public override void Refresh()
-    {
-        if (!_listening)
-        {
-            _listening = true;
-            DiscordLink.CallChanged += () => { if (_people.IsVisible) Refresh(); };
-        }
-        var call = DiscordLink.Call;
-        _people.Children.Clear();
-        if (call == null)
-        {
-            _channel.Text = "Not in a voice call";
-            _server.Text = _talking.Text = "";
-            _people.Children.Add(UI.Label("Join a call in Discord and the people in it show up here (needs the AIChat plugin).", 12.5, brush: UI.Dim));
-            return;
-        }
-        _channel.Text = call.Channel;
-        _server.Text = call.Server ?? "";
-        var talking = call.Peers.Where(p => p.Speaking).Select(p => p.Name).ToList();
-        _talking.Text = talking.Count == 0 ? $"{call.Peers.Count} in the call" : $"{string.Join(", ", talking.Take(3))} talking";
-        _talking.Foreground = talking.Count == 0 ? UI.Dim : Avatars.Talking;
-        foreach (var peer in call.Peers)
-        {
-            var name = UI.Label(peer.Name, 12, brush: peer.Speaking ? UI.Text : UI.Dim);
-            name.HorizontalAlignment = HorizontalAlignment.Center;
-            name.MaxWidth = 92;
-            name.Margin = new Thickness(0, 7, 0, 0);
-            var cell = new StackPanel { Width = 100, Margin = new Thickness(0, 0, 4, 12) };
-            var avatar = Avatars.Make(peer, 58);
-            avatar.HorizontalAlignment = HorizontalAlignment.Center;
-            cell.Children.Add(avatar);
-            cell.Children.Add(name);
-            _people.Children.Add(cell);
-        }
     }
 }
 
@@ -777,44 +740,6 @@ sealed class SystemPage(NotchContext c) : NotchPage(c)
         _memory.Text = $"Memory {s.RamUsedGb:0.0} of {s.RamTotalGb:0} GB";
         var up = TimeSpan.FromMilliseconds(Environment.TickCount64);
         _uptime.Text = up.TotalDays >= 1 ? $"Up {(int)up.TotalDays}d {up.Hours}h" : $"Up {up.Hours}h {up.Minutes}m";
-    }
-}
-
-// ---------------------------------------------------------------- Clipboard
-
-sealed class ClipboardPage(NotchContext c) : NotchPage(c)
-{
-    public override string Id => "clipboard";
-    public override string Title => "Clipboard";
-    public override string Glyph => "";
-
-    readonly StackPanel _list = new();
-
-    protected override UIElement Build()
-    {
-        var bar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
-        bar.Children.Add(UI.Label("Copied text, newest first. Click to copy it again.", 12.5, brush: UI.Dim));
-        var clear = UI.Pill("Clear", () => Context.Clipboard.Clear(), "");
-        clear.Margin = new Thickness(16, 0, 0, 0);
-        bar.Children.Add(clear);
-        var dock = new DockPanel();
-        DockPanel.SetDock(bar, Dock.Top);
-        dock.Children.Add(bar);
-        dock.Children.Add(new ScrollViewer { Content = _list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
-        Context.Clipboard.Items.CollectionChanged += (_, _) => Refresh();
-        return dock;
-    }
-
-    public override void Refresh()
-    {
-        _list.Children.Clear();
-        foreach (var text in Context.Clipboard.Items)
-        {
-            var row = HomePage.ClipRow(Context.Clipboard, text, "");
-            row.Margin = new Thickness(0, 0, 8, 7);
-            _list.Children.Add(row);
-        }
-        if (_list.Children.Count == 0) _list.Children.Add(UI.Label("Nothing copied yet", 13, brush: UI.Dim));
     }
 }
 
@@ -1048,7 +973,8 @@ sealed class AppsPage(NotchContext c) : NotchPage(c)
 
     protected override UIElement Build()
     {
-        var field = new TextBox { Tag = "Search apps…", Style = (Style)Application.Current.FindResource("SearchBox") };
+        var field = new TextBox { Tag = "Apps, settings or commands…", Style = (Style)Application.Current.FindResource("SearchBox"),
+            ToolTip = "Try timer 10, focus 25, 42 × 3, settings sound, files report, gh rust, yt lo-fi or web weather" };
         _search = Typing(field);
         System.Windows.Automation.AutomationProperties.SetName(field, "Search apps");
         field.TextChanged += (_, _) => Fill();
@@ -1083,6 +1009,23 @@ sealed class AppsPage(NotchContext c) : NotchPage(c)
     {
         _grid.Children.Clear();
         var query = _search?.Text ?? "";
+        var actions = QuickActions.Find(query, App.Settings.FileSearch).ToArray();
+        void AddActions()
+        {
+            foreach (var action in actions)
+            {
+                var choice = UI.Pill(action.Name, () =>
+                {
+                    Context.Collapse();
+                    try { action.Run(); }
+                    catch (Exception ex) { Log.Error("Could not run the selected action", ex); }
+                }, action.Glyph);
+                choice.ToolTip = action.Detail;
+                _grid.Children.Add(choice);
+            }
+        }
+        bool first = actions.FirstOrDefault() is { AfterApps: false };
+        if (first) AddActions();
         IEnumerable<(string Name, string Target)> apps;
         if (query.Trim().Length > 0) apps = Context.Apps.SearchNames(query, 14);
         else
@@ -1112,6 +1055,7 @@ sealed class AppsPage(NotchContext c) : NotchPage(c)
             };
             _grid.Children.Add(button);
         }
+        if (!first) AddActions();
         if (_grid.Children.Count == 0)
             _grid.Children.Add(UI.Label(query.Length > 0 ? "No apps match that" : "Apps you open show up here", 12.5, brush: UI.Dim));
     }

@@ -35,6 +35,9 @@ sealed class NotchGlow : Window
     public void Configure(NotchStyle style) =>
         _strip.Configure(UI.Parse(style.GlowColor, Color.FromRgb(0xE0, 0x40, 0xFB)), style.ActiveGlow, style.GlowSpeed);
 
+    public void SetContour(double barWidth, double x = 0, double width = 0, double height = 0, double ear = 0, double radius = 0) =>
+        _strip.SetContour(barWidth, x, width, height, ear, radius);
+
     public void SetEdge(Geometry edge) => _strip.SetEdge(edge);
 
     /// <summary>Puts the glow exactly over the notch (physical pixels) and above it.</summary>
